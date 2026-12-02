@@ -3,6 +3,7 @@ import { supabase, fullName, signedUrls } from '../supabase.js';
 import { TRAITS, TRAIT_RATINGS, ageOn, computeClass, gradeOf, ordinal, remarkOf } from '../lib/grading.js';
 import { buildResultDocx, saveBlob, zipFiles } from '../lib/docx.js';
 import TermPills from '../components/TermPills.jsx';
+import { recall, remember } from '../lib/memory.js';
 
 const TERM_WORD = { '1st Term': 'FIRST TERM', '2nd Term': 'SECOND TERM', '3rd Term': 'THIRD TERM' };
 const n = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
@@ -13,7 +14,9 @@ export default function Results({ ctx }) {
   const [termId, setTermId] = useState(currentTerm.id);
   const term = terms.find((t) => t.id === termId) || currentTerm;
   const [data, setData] = useState(null);
-  const [open, setOpen] = useState(null);
+  const [open, setOpenRaw] = useState(null);
+  // the child whose result was open last time in this class reopens when you come back
+  const setOpen = (st) => { remember(`child:${cls.id}`, st?.id ?? null); setOpenRaw(st); };
   const [busy, setBusy] = useState('');
 
   const load = useCallback(async () => {
@@ -34,6 +37,12 @@ export default function Results({ ctx }) {
   useEffect(() => { load(); }, [load]);
 
   const calc = useMemo(() => data && computeClass(data.students, data.subjects, data.scores), [data]);
+  useEffect(() => {
+    if (!data || open) return;
+    const last = recall(`child:${cls.id}`);
+    const st = last && data.students.find((x) => x.id === last);
+    if (st) setOpenRaw(st);
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function build(st) {
     const sum = calc.perStudent[st.id];

@@ -13,6 +13,7 @@ import Admin from './pages/Admin.jsx';
 import { HEADS } from './roles.js';
 import { flush, pendingCount, startScoreSync } from './lib/scoreQueue.js';
 import { assignmentsFrom } from './lib/teaching.js';
+import { classProgress, pageForClass } from './lib/classProgress.js';
 
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -95,7 +96,10 @@ function Shell({ session }) {
   const classPages = current ? Object.keys(CLASS_PAGES).filter((k) => current.full || !CLASS_PAGES[k].full) : [];
   const schoolPages = state ? Object.keys(SCHOOL_PAGES).filter((k) => has(SCHOOL_PAGES[k].role)) : [];
   const allowed = [...classPages, ...schoolPages, 'myclasses'];
-  const shownPage = allowed.includes(page) ? page : classPages[0] || schoolPages[0] || 'myclasses';
+  const shownPage = allowed.includes(page) ? page
+    : CLASS_PAGES[page] && classPages.includes('scores') ? 'scores'
+    : classPages[0] || schoolPages[0] || 'myclasses';
+  const progress = useClassProgress(state, assignments, page, classId);
 
   useEffect(() => { if (current) store.set('classId', current.cls.id); }, [current]);
   useEffect(() => { store.set('page', page); }, [page]);
@@ -103,6 +107,11 @@ function Shell({ session }) {
   if (!state) return <div className="loading">Loading…</div>;
   const term = state.terms.find((t) => t.is_current) || state.terms[0];
   const go = (p, cid) => { if (cid) setClassId(cid); setPage(p); setMenu(false); window.scrollTo(0, 0); };
+  // Another class: stay on the same step (scores, results…) so the teacher carries on where they were.
+  const switchClass = (a) => {
+    const fullOnly = Object.keys(CLASS_PAGES).filter((k) => CLASS_PAGES[k].full);
+    go(pageForClass(CLASS_PAGES[shownPage] ? shownPage : page, a.full, fullOnly), a.cls.id);
+  };
 
   const baseCtx = { session, profile: state.profile, isAdmin, duties, has, classes: state.classes, subjects: state.subjects, links: state.links, terms: state.terms, currentTerm: term, notify, flashSaved, reload: load, go };
 
@@ -126,7 +135,10 @@ function Shell({ session }) {
 
   return (
     <div className="app">
-      <TopBar title={title} sub={sub} onMenu={() => setMenu(true)} />
+      <div className="head">
+        <TopBar title={title} sub={sub} onMenu={() => setMenu(true)} />
+        {isClassPage && assignments.length > 1 && <ClassDock assignments={assignments} current={current} progress={progress} onPick={switchClass} />}
+      </div>
       <main className="page">
         {shownPage === 'home' && <ClassHome key={current.cls.id} ctx={ctx} />}
         {shownPage === 'children' && <Children key={current.cls.id} ctx={ctx} />}
@@ -160,9 +172,9 @@ function Shell({ session }) {
           <div className="drawer-sec">
             <span>Switch class</span>
             {assignments.map((a) => (
-              <button key={a.cls.id} className={`drawer-item ${a.cls.id === current?.cls.id ? 'on' : ''}`} onClick={() => go('home', a.cls.id)}>
+              <button key={a.cls.id} className={`drawer-item ${a.cls.id === current?.cls.id ? 'on' : ''}`} onClick={() => switchClass(a)}>
                 <span className="i">🏫</span>{a.cls.name}
-                {!isAdmin && <small>{a.full ? 'Class teacher' : `${a.subjectIds.length} subject${a.subjectIds.length === 1 ? '' : 's'}`}</small>}
+                <small className={progress[a.cls.id]?.done ? 'ok' : ''}>{progress[a.cls.id] ? `${progress[a.cls.id].done ? '✓ ' : ''}${progress[a.cls.id].label}` : a.full ? 'Class teacher' : 'Subjects'}</small>
               </button>
             ))}
           </div>
@@ -188,6 +200,55 @@ function Shell({ session }) {
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );
+}
+
+/** Classes docked under the top bar: tap one to switch, each shows whether its work is done. */
+function ClassDock({ assignments, current, progress, onPick }) {
+  const onRef = useRef(null);
+  useEffect(() => { onRef.current?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, [current?.cls.id]);
+  return (
+    <nav className="dock" aria-label="Switch class">
+      {assignments.map((a) => {
+        const p = progress[a.cls.id];
+        const on = a.cls.id === current?.cls.id;
+        return (
+          <button key={a.cls.id} ref={on ? onRef : undefined} className={`dock-item ${on ? 'on' : ''} ${p?.done ? 'done' : ''}`} onClick={() => !on && onPick(a)} aria-current={on || undefined}>
+            <b>{a.cls.name}</b>
+            <small>{p ? `${p.done ? '✓ ' : ''}${p.label}` : '…'}</small>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** Done / not done for every class in the dock, for the current term. Refreshed on each page or class change. */
+function useClassProgress(state, assignments, page, classId) {
+  const [progress, setProgress] = useState({});
+  const term = state && (state.terms.find((t) => t.is_current) || state.terms[0]);
+  useEffect(() => {
+    if (!state || !term || assignments.length < 2) return undefined;
+    let live = true;
+    (async () => {
+      const ids = assignments.map((a) => a.cls.id);
+      const [st, sc, sh] = await Promise.all([
+        supabase.from('students').select('id, class_id').eq('active', true).in('class_id', ids),
+        supabase.from('scores').select('student_id, subject_id').eq('term_id', term.id).not('exam', 'is', null),
+        supabase.from('result_sheets').select('student_id, comment').eq('term_id', term.id).not('comment', 'is', null),
+      ]);
+      if (!live || st.error || sc.error || sh.error) return;
+      const exams = new Set(sc.data.map((r) => `${r.student_id}|${r.subject_id}`));
+      const commented = new Set(sh.data.filter((r) => r.comment?.trim()).map((r) => r.student_id));
+      const next = {};
+      for (const a of assignments) {
+        const kids = st.data.filter((k) => k.class_id === a.cls.id).map((k) => k.id);
+        next[a.cls.id] = classProgress(a, kids, state.subjects, exams, commented);
+      }
+      setProgress(next);
+    })();
+    return () => { live = false; };
+  }, [state, term, assignments, page, classId]);
+  return progress;
 }
 
 async function signOut() {

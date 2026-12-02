@@ -1,20 +1,28 @@
-import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { supabase, fullName } from '../supabase.js';
 import { LIMITS, gradeOf, totalOf } from '../lib/grading.js';
 import { invalidField, mergeBoxes, num as n, fmt, toRow } from '../lib/scoreDrafts.js';
 import { flush, pendingCount, pendingFor, queueScore, subscribe, syncStatus } from '../lib/scoreQueue.js';
 import TermPills from '../components/TermPills.jsx';
+import { recall, remember } from '../lib/memory.js';
 
 const LABEL = { ca1: 'CA 1 (20)', ca2: 'CA 2 (20)', exam: 'Exam (60)' };
 
 export default function Scores({ ctx }) {
   const { cls, full, subjectIds, subjects: allSubjects, terms, notify, profile } = ctx;
-  const [termId, setTermId] = useState(ctx.currentTerm.id);
+  const [scores, setScores] = useState(null); // null while this subject's marks load
+  const [termId, setTermIdRaw] = useState(ctx.currentTerm.id);
+  const setTermId = (id) => { setScores(null); setTermIdRaw(id); };
   const currentTerm = terms.find((t) => t.id === termId) || ctx.currentTerm;
   const subjects = allSubjects.filter((s) => s.class_id === cls.id && (full || subjectIds?.includes(s.id)));
-  const [subjectId, setSubjectId] = useState(() => subjects[0]?.id);
+  // carry on with the subject this class was last on
+  const [subjectId, setSubjectIdRaw] = useState(() => {
+    const last = recall(`subject:${cls.id}`);
+    return subjects.some((x) => x.id === last) ? last : subjects[0]?.id;
+  });
+  // clear the boxes in the same render, so one subject's marks never show under another
+  const setSubjectId = (id) => { remember(`subject:${cls.id}`, id); setScores(null); setSubjectIdRaw(id); };
   const [students, setStudents] = useState(null);
-  const [scores, setScores] = useState(null); // null while this subject's marks load
   const [offlineLoad, setOfflineLoad] = useState(false);
   const status = useSyncExternalStore(subscribe, syncStatus);
   const waiting = useSyncExternalStore(subscribe, pendingCount);
@@ -25,10 +33,15 @@ export default function Scores({ ctx }) {
       .order('surname').order('first_name').then(({ data, error }) => (error ? notify(error.message) : setStudents(data)));
   }, [cls.id, notify]);
 
+  const latest = useRef('');
   const loadScores = useCallback(async () => {
     if (!subjectId || !students?.length) return;
+    const want = `${currentTerm.id}|${subjectId}`;
+    latest.current = want;
     const { data, error } = await supabase.from('scores').select('student_id, ca1, ca2, exam')
       .eq('term_id', currentTerm.id).eq('subject_id', subjectId).in('student_id', students.map((s) => s.id));
+    // A slow answer for a subject or term the teacher has already left must not fill this one's boxes.
+    if (latest.current !== want) return;
     // Marks still on this phone go on top of the server's, so nothing typed is ever hidden.
     setOfflineLoad(!!error);
     setScores(mergeBoxes(error ? [] : data, pendingFor(currentTerm.id, subjectId)));

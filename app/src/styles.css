@@ -210,3 +210,16 @@ input.caps { text-transform: uppercase; }
 .score-top .sub { font-size: 13px; color: var(--muted); }
 .field.assign { margin-bottom: 14px; }
 .field.assign > span { font-size: 13px; color: var(--ink); }
+
+/* class dock: switch class, see what's done */
+.head { position: sticky; top: 0; z-index: 30; }
+.head .topbar { position: static; }
+.dock { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 10px 14px; background: var(--bg, #f4f6fb); border-bottom: 1px solid var(--line); }
+.dock::-webkit-scrollbar { display: none; }
+.dock-item { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 96px; border: 1.5px solid var(--line); background: #fff; border-radius: 14px; padding: 8px 12px; cursor: pointer; text-align: left; font: inherit; }
+.dock-item b { font-size: 15px; }
+.dock-item small { font-size: 12px; font-weight: 700; color: var(--warn); white-space: nowrap; }
+.dock-item.done small { color: var(--ok); }
+.dock-item.on { border-color: var(--navy); background: var(--navy); color: #fff; }
+.dock-item.on small { color: #fff; opacity: .9; }
+.drawer-item small.ok { color: var(--ok); }
