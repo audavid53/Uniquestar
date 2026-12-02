@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { supabase, fullName } from '../supabase.js';
+import { functionError } from '../lib/functionError.js';
 
 export const DUTIES = {
   finance: 'Financial administrator',
@@ -64,7 +65,8 @@ export default function Admin({ ctx }) {
     for (const [i, s] of data.entries()) {
       setBusy(`Getting photo ${i + 1} of ${data.length}…`);
       const r = await supabase.functions.invoke('import-drive-photo', { body: { student_id: s.id } });
-      if (r.error || r.data?.error) first ||= `${fullName(s)}: ${r.data?.error || r.error.message}`; else ok += 1;
+      const err = await functionError(r);
+      if (err) first ||= `${fullName(s)}: ${err}`; else ok += 1;
     }
     setBusy('');
     notify(data.length ? `${ok} of ${data.length} photos brought in.${first ? ' ' + first : ''}` : 'All Drive photos are already in.');
