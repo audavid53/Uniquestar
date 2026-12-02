@@ -1,0 +1,8 @@
+node_modules
+dist
+.env
+.env.local
+*.psv
+seed*.sql
+.DS_Store
+__pycache__
