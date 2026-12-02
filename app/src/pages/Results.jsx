@@ -74,7 +74,7 @@ export default function Results({ ctx }) {
     if (st.photo_path) photo = (await supabase.storage.from('photos').download(st.photo_path)).data || null;
     return buildResultDocx({ templateKey: cls.template_key, fields, rows, photo });
   }
-  const fileName = (st) => `${cls.name} - ${fullName(st)}.docx`.replace(/[\\/:*?"<>|]/g, '');
+  const fileName = (st) => `${cls.name} - ${fullName(st).toUpperCase()}.docx`.replace(/[\\/:*?"<>|]/g, '');
 
   async function downloadOne(st) {
     setBusy('Preparing…');
@@ -114,8 +114,8 @@ export default function Results({ ctx }) {
           return (
             <div key={st.id} className="row" onClick={() => setOpen(st)}>
               <div className="main">
-                <div className="name">{fullName(st) || st.surname}</div>
-                <div className="sub">{p.subjectsTaken ? `${p.subjectsTaken} of ${data.subjects.length} subjects · average ${fmt(p.average)}` : 'No marks yet'}</div>
+                <div className="name">{(fullName(st) || st.surname).toUpperCase()}</div>
+                <div className="sub">{p.subjectsTaken ? `Average ${fmt(p.average)}` : 'No marks yet'}{data.sheets[st.id]?.comment ? ' · ✓ comment done' : ' · comment to write'}</div>
               </div>
               {p.position && <div className="end"><b>{ordinal(p.position)}</b><div><span className={`tag ${p.grade === 'F' ? 'bad' : p.grade === 'A' ? 'ok' : ''}`}>{p.grade}</span></div></div>}
               <span className="chev">›</span>
@@ -141,6 +141,11 @@ function ChildResult({ ctx, st, data, calc, term, busy, onDownload, onClose, onS
   const [url, setUrl] = useState(null);
   useEffect(() => { signedUrls([st.photo_path]).then((m) => setUrl(m[st.photo_path] || null)); }, [st.photo_path]);
 
+  async function done() {
+    await save({});
+    onClose();
+  }
+
   async function save(patch) {
     onSheet(patch);
     const next = { ...sh, ...patch };
@@ -155,7 +160,7 @@ function ChildResult({ ctx, st, data, calc, term, busy, onDownload, onClose, onS
     <div className="sheet-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="sheet" role="dialog" aria-label="Result">
         <div className="grabber" />
-        <div className="sheet-head"><h3>{fullName(st)}</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
+        <div className="sheet-head"><h3>{fullName(st).toUpperCase()}</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
         <div className="row" style={{ cursor: 'default' }}>
           <div className="avatar" style={url ? { backgroundImage: `url(${url})` } : {}}>{!url && (st.first_name || '?').charAt(0)}</div>
           <div className="main">
@@ -194,7 +199,10 @@ function ChildResult({ ctx, st, data, calc, term, busy, onDownload, onClose, onS
           <label className="field"><span>Teacher's name</span>
             <input value={sh.teacher_name ?? profile.full_name ?? ''} onChange={(e) => onSheet({ teacher_name: e.target.value })} onBlur={(e) => save({ teacher_name: e.target.value })} /></label>
         </div>
-        <button className="btn btn-primary" disabled={!p.subjectsTaken || !!busy} onClick={onDownload}>{busy || '⬇ Download result'}</button>
+        <div className="two" style={{ marginTop: 6 }}>
+          <button className="btn btn-soft" disabled={!p.subjectsTaken || !!busy} onClick={onDownload}>{busy || '⬇ Download'}</button>
+          <button className="btn btn-primary" onClick={done}>Done ✓</button>
+        </div>
       </div>
     </div>
   );
