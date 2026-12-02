@@ -1,0 +1,209 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { supabase, fullName, signedUrls, waLink } from '../supabase.js';
+import { loadBitmap } from '../lib/photo.js';
+import { savePhoto } from '../lib/photoStore.js';
+import PhotoCropper from '../components/PhotoCropper.jsx';
+
+export default function Children({ ctx }) {
+  const { cls, notify } = ctx;
+  const [students, setStudents] = useState(null);
+  const [urls, setUrls] = useState({});
+  const [show, setShow] = useState('all');
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(null);
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.from('students')
+      .select('*, family:families(*)').eq('class_id', cls.id).eq('active', true)
+      .order('surname').order('first_name');
+    if (error) return notify(error.message);
+    setStudents(data);
+    setUrls(await signedUrls(data.map((s) => s.photo_path)));
+  }, [cls.id, notify]);
+  useEffect(() => { load(); }, [load]);
+
+  const shown = useMemo(() => (students || []).filter((s) => {
+    if (show === 'todo' && s.reviewed) return false;
+    if (show === 'done' && !s.reviewed) return false;
+    return !q || `${fullName(s)} ${s.family?.surname || ''}`.toLowerCase().includes(q.toLowerCase());
+  }), [students, show, q]);
+
+  if (!students) return <div className="loading">Loading…</div>;
+  const done = students.filter((s) => s.reviewed).length;
+
+  return (
+    <>
+      <div className="summary">
+        <div>
+          <b>{done} of {students.length}</b><span>children checked</span>
+          <div className="progress"><i style={{ width: `${students.length ? (100 * done) / students.length : 0}%` }} /></div>
+        </div>
+      </div>
+      {done < students.length && (
+        <p className="hello">Tap each child to check their name, sex, birthday, photo and parents' numbers, then press <b>Save</b>.</p>
+      )}
+      <input className="search" type="search" placeholder="🔍  Search a child or parent" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="pills">
+        {[['all', `All (${students.length})`], ['todo', `To check (${students.length - done})`], ['done', `Checked (${done})`]].map(([k, l]) => (
+          <button key={k} className={`pill ${show === k ? 'on' : ''}`} onClick={() => setShow(k)}>{l}</button>
+        ))}
+      </div>
+      <div className="card">
+        {shown.length === 0 && <div className="empty">No children here.</div>}
+        {shown.map((s) => (
+          <div key={s.id} className="row" onClick={() => setOpen(s)}>
+            <div className="avatar" style={urls[s.photo_path] ? { backgroundImage: `url(${urls[s.photo_path]})` } : {}}>
+              {!urls[s.photo_path] && (s.first_name || s.surname || '?').charAt(0)}
+            </div>
+            <div className="main">
+              <div className="name">{s.first_name ? fullName(s) : `${s.surname} — add first name`}</div>
+              <div className="sub">{[s.sex, s.date_of_birth && new Date(s.date_of_birth).toLocaleDateString('en-GB')].filter(Boolean).join(' · ') || 'Details missing'}</div>
+            </div>
+            <span className={`dot ${s.reviewed ? 'ok' : 'warn'}`} title={s.reviewed ? 'Checked' : 'To check'} />
+            <span className="chev">›</span>
+          </div>
+        ))}
+      </div>
+      <button className="btn btn-primary fab" onClick={() => setOpen({ new: true })}>+ Add a child</button>
+      {open && (
+        <ChildSheet ctx={ctx} student={open.new ? null : open} photoUrl={urls[open.photo_path]}
+          families={[...new Map(students.filter((s) => s.family).map((s) => [s.family.id, s.family])).values()]}
+          onClose={() => setOpen(null)} onSaved={() => { setOpen(null); load(); }} />
+      )}
+    </>
+  );
+}
+
+const blankFamily = { surname: '', father_name: '', mother_name: '', father_phone: '', mother_phone: '', email: '', address: '' };
+const pickFamily = (f) => Object.fromEntries(Object.keys(blankFamily).map((k) => [k, f?.[k] || '']));
+const orNull = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'string' ? v.trim() || null : v]));
+
+function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
+  const { cls, notify, session, isAdmin } = ctx;
+  const fam = student?.family || null;
+  const [s, setS] = useState({
+    surname: student?.surname || '', first_name: student?.first_name || '', other_names: student?.other_names || '',
+    sex: student?.sex || '', date_of_birth: student?.date_of_birth || '', reg_no: student?.reg_no || '',
+  });
+  const [f, setF] = useState(pickFamily(fam));
+  const [familyId, setFamilyId] = useState(fam?.id || 'new');
+  const [photo, setPhoto] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const fileRef = useRef(null);
+  const box = useRef(null);
+  const ss = (k) => (e) => setS({ ...s, [k]: e.target.value });
+  const ff = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const ownFamily = familyId === 'new' || familyId === fam?.id;
+
+  async function adjust() {
+    const { data, error } = await supabase.storage.from('photos').download(student.photo_original_path);
+    if (error) return notify(error.message);
+    setPhoto({ bitmap: await loadBitmap(data), fresh: false });
+  }
+
+  async function save() {
+    if (!s.surname.trim() || !s.first_name.trim()) return notify('Please type the surname and first name.');
+    setSaving(true);
+    try {
+      const review = { reviewed: true, reviewed_by: session.user.id, reviewed_at: new Date().toISOString() };
+      let fid = familyId === 'new' ? null : familyId;
+      if (familyId === 'new' && f.surname.trim()) {
+        fid = crypto.randomUUID();
+        const { error } = await supabase.from('families').insert({ id: fid, ...orNull(f), surname: f.surname.trim(), ...review });
+        if (error) throw error;
+      } else if (fam && fid === fam.id) {
+        const { error } = await supabase.from('families').update({ ...orNull(f), surname: f.surname.trim() || fam.surname, ...review }).eq('id', fid);
+        if (error) throw error;
+      }
+      const row = {
+        surname: s.surname.trim(), first_name: s.first_name.trim(), other_names: s.other_names.trim(),
+        sex: s.sex || null, date_of_birth: s.date_of_birth || null, reg_no: s.reg_no.trim() || null,
+        family_id: fid, class_id: cls.id, ...review,
+      };
+      let id = student?.id;
+      if (id) {
+        const { error } = await supabase.from('students').update(row).eq('id', id);
+        if (error) throw error;
+      } else {
+        id = crypto.randomUUID();
+        const { error } = await supabase.from('students').insert({ id, ...row, source_note: 'Added by teacher' });
+        if (error) throw error;
+      }
+      if (photo && box.current) await savePhoto(id, photo.bitmap, box.current, { keepOriginal: photo.fresh });
+      notify('Saved ✓');
+      onSaved();
+    } catch (e) {
+      notify(e.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove() {
+    if (!window.confirm(`Remove ${s.first_name || 'this child'} from ${cls.name}?`)) return;
+    const { error } = await supabase.from('students').update({ active: false }).eq('id', student.id);
+    if (error) return notify(error.message);
+    onSaved();
+  }
+
+  const hello = `Hello, this is ${cls.name} at Unique Star International School about ${s.first_name || 'your child'}.`;
+  return (
+    <div className="sheet-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="sheet" role="dialog" aria-label="Child">
+        <div className="grabber" />
+        <div className="sheet-head"><h3>{student ? (s.first_name || s.surname) : 'New child'}</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
+
+        {photo
+          ? <PhotoCropper bitmap={photo.bitmap} onChange={(b) => (box.current = b)} />
+          : <div className="avatar big" style={photoUrl ? { backgroundImage: `url(${photoUrl})` } : {}}>{!photoUrl && '📷'}</div>}
+        <p className="note" style={{ marginTop: 0 }}>
+          <button className="link" onClick={() => fileRef.current.click()}>{photoUrl || photo ? 'Change photo' : 'Add photo'}</button>
+          {student?.photo_original_path && !photo && <> · <button className="link" onClick={adjust}>Adjust</button></>}
+        </p>
+        <input ref={fileRef} type="file" accept="image/*" hidden
+          onChange={async (e) => { const file = e.target.files[0]; if (file) setPhoto({ bitmap: await loadBitmap(file), fresh: true }); }} />
+
+        <div className="section-title">Child</div>
+        <label className="field"><span>Surname</span><input value={s.surname} onChange={ss('surname')} /></label>
+        <label className="field"><span>First name</span><input value={s.first_name} onChange={ss('first_name')} /></label>
+        <label className="field"><span>Other names</span><input value={s.other_names} onChange={ss('other_names')} /></label>
+        <div className="field"><span>Boy or girl?</span>
+          <div className="choice">
+            <button className={s.sex === 'Male' ? 'on' : ''} onClick={() => setS({ ...s, sex: 'Male' })}>Boy</button>
+            <button className={s.sex === 'Female' ? 'on' : ''} onClick={() => setS({ ...s, sex: 'Female' })}>Girl</button>
+          </div>
+        </div>
+        <label className="field"><span>Date of birth</span><input type="date" value={s.date_of_birth} onChange={ss('date_of_birth')} /></label>
+        <label className="field"><span>Reg. number (optional)</span><input value={s.reg_no} onChange={ss('reg_no')} /></label>
+
+        <div className="section-title">Parents</div>
+        {families.length > 0 && (
+          <label className="field"><span>Family</span>
+            <select value={familyId} onChange={(e) => { setFamilyId(e.target.value); const p = families.find((x) => x.id === e.target.value); setF(p ? pickFamily(p) : blankFamily); }}>
+              {fam && <option value={fam.id}>{fam.surname}</option>}
+              {families.filter((x) => x.id !== fam?.id).map((x) => <option key={x.id} value={x.id}>{x.surname}</option>)}
+              <option value="new">New family…</option>
+            </select></label>
+        )}
+        <fieldset disabled={!ownFamily} style={{ border: 0, padding: 0, margin: 0 }}>
+          <label className="field"><span>Family surname</span><input value={f.surname} onChange={ff('surname')} /></label>
+          <label className="field"><span>Father's name</span><input value={f.father_name} onChange={ff('father_name')} /></label>
+          <label className="field"><span>Father's WhatsApp</span><input type="tel" value={f.father_phone} onChange={ff('father_phone')} /></label>
+          <label className="field"><span>Mother's name</span><input value={f.mother_name} onChange={ff('mother_name')} /></label>
+          <label className="field"><span>Mother's WhatsApp</span><input type="tel" value={f.mother_phone} onChange={ff('mother_phone')} /></label>
+          <label className="field"><span>Home address</span><input value={f.address} onChange={ff('address')} /></label>
+        </fieldset>
+        {(waLink(f.father_phone) || waLink(f.mother_phone)) && (
+          <p className="note" style={{ textAlign: 'left' }}>
+            Message on WhatsApp: {waLink(f.father_phone) && <a href={waLink(f.father_phone, hello)} target="_blank" rel="noreferrer">Father</a>}
+            {waLink(f.father_phone) && waLink(f.mother_phone) && ' · '}
+            {waLink(f.mother_phone) && <a href={waLink(f.mother_phone, hello)} target="_blank" rel="noreferrer">Mother</a>}
+          </p>
+        )}
+
+        <button className="btn btn-primary" style={{ marginTop: 18 }} disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</button>
+        {student && isAdmin && <p className="note"><button className="link danger" onClick={remove}>Remove from class</button></p>}
+      </div>
+    </div>
+  );
+}

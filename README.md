@@ -2,12 +2,21 @@
 
 A mobile-first web app for Unique Star International School, backed by Supabase.
 
-| Module | What teachers do |
-| --- | --- |
-| **Manage class** | Review the parents and children pre-filled from the fees ledger: names, sex, date of birth, reg. no, parents' WhatsApp numbers, passport photo (auto-cropped to 35 × 45 mm, adjustable). |
-| **Prepare result** | Enter CA1 (/20), CA2 (/20) and Exam (/60) by child or by subject. Totals, grades (A … F), subject positions, student averages and the class average are calculated as you type. Download each child's result on the school's own Word template, or the whole class as a .zip. |
-| **Fees** | See every family's bill, payments, balance and status for the term (admins record payments and adjust bills; teachers see their class). Families below the 60 % resumption threshold are flagged; one-tap WhatsApp reminders. |
-| **Admin** | Approve teachers' class requests, promote admins, set the current term and school days, import Drive photos for every class. |
+Everything is behind the **☰ menu**; each screen has one main button.
+
+| Screen | Who | What it does |
+| --- | --- | --- |
+| **Children** | Class teacher | Check each child pre-filled from the fees ledger: names, boy/girl, birthday, reg. no, photo, parents' WhatsApp numbers. Gold dot = to check, green = done. |
+| **Enter scores** | Class & subject teachers | Pick a subject, type CA 1 (/20), CA 2 (/20), Exam (/60) for each child. Total and grade appear instantly; marks save by themselves. Subject teachers only see their subjects. |
+| **Results** | Class teacher | Class ranked by average with the class average; per child: behaviour ratings, comment (suggested automatically), days absent, **Download result** on the school's Word template. **Download whole class** gives a .zip. |
+| **School fees** | Class teacher, admin | Balances for the term, filters (Owing / Below 60% / Paid), one-tap WhatsApp reminder. Admins record payments and adjust bills. |
+| **Photos** | Class teacher | Add many photos at once (matched by file name) or bring in the Drive photos; all cropped to passport size. |
+| **My classes** | Everyone | Say which classes you teach: *class teacher* (everything) or *only some subjects*. The admin approves. |
+| **Admin** | Admin | Approve requests, staff roles, terms (current term, school days, last day), bring in all Drive photos. |
+
+A teacher can teach any number of classes, as class teacher in some and subject teacher in others; the menu lets them switch class.
+
+The app can be added to a phone's home screen (it ships a web-app manifest with the school crest).
 
 ## Architecture
 
@@ -26,8 +35,8 @@ scripts/build_seed.py                    fees-ledger snapshot -> seed SQL (data 
 **Supabase project:** `uniquestar` (`yudxtsirkpmhneyfjkyi`, eu-west-2).
 
 ### Security model
-* Teachers sign up, pick the class they teach, and wait for an admin to approve it.
-* Row-level security: a teacher can only read/write children, families, fees and scores for their approved classes. Admins see everything.
+* Teachers sign up, then add the classes they teach (whole class or chosen subjects) and wait for an admin to approve each one.
+* Row-level security: class teachers manage children, parents, photos, comments and fees for their classes; subject teachers can see the class list and write marks only for their subjects. Admins see everything.
 * Children's photos live in a **private** storage bucket and are served with short-lived signed URLs.
 * The repository is public, so **no pupil or parent data is committed** — it lives only in Supabase.
 

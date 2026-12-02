@@ -1,36 +1,29 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { supabase } from '../supabase.js';
-
-const Logo = () => (
-  <div className="logo" aria-hidden="true">
-    <svg viewBox="0 0 24 24"><path fill="#4a8fe7" d="M12 2.5l2.9 6 6.6.8-4.9 4.5 1.3 6.5L12 17.1l-5.9 3.2 1.3-6.5L2.5 9.3l6.6-.8z" /></svg>
-  </div>
-);
 
 export default function AuthFlow() {
   const [view, setView] = useState('welcome');
   const [email, setEmail] = useState('');
-  if (view === 'welcome') return <Welcome go={setView} />;
   if (view === 'signin') return <SignIn go={setView} />;
   if (view === 'signup') return <SignUp go={setView} onSent={(e) => { setEmail(e); setView('verify'); }} />;
   if (view === 'verify') return <Verify go={setView} email={email} />;
-  return null;
-}
-
-function Welcome({ go }) {
   return (
-    <div className="screen splash">
-      <div className="brand">
-        <Logo />
-        <h1>Unique Star</h1>
-        <p>International School<br />Creativity through knowledge</p>
-      </div>
+    <div className="screen welcome">
       <div>
-        <button className="btn btn-white" onClick={() => go('signup')}>Sign Up</button>
-        <button className="btn btn-outline" onClick={() => go('signin')}>Sign In</button>
+        <div className="crest"><img src="./logo.png" alt="Unique Star International School crest" /></div>
+        <h1>Unique Star</h1>
+        <p>CREATIVITY THROUGH KNOWLEDGE</p>
+      </div>
+      <div className="stack">
+        <button className="btn btn-gold" onClick={() => setView('signin')}>Sign in</button>
+        <button className="btn btn-light" onClick={() => setView('signup')}>I'm new — create account</button>
       </div>
     </div>
   );
+}
+
+function Header({ title }) {
+  return (<><img className="form-logo" src="./logo.png" alt="" /><h2 className="form-title">{title}</h2></>);
 }
 
 function SignIn({ go }) {
@@ -44,53 +37,44 @@ function SignIn({ go }) {
     setBusy(true); setMsg({});
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     setBusy(false);
-    if (error) setMsg({ error: error.message });
+    if (error) setMsg({ error: error.message === 'Invalid login credentials' ? 'Email or password is not correct.' : error.message });
   }
   async function reset() {
-    if (!email) return setMsg({ error: 'Enter your email first.' });
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.href });
-    setMsg(error ? { error: error.message } : { ok: 'Password reset link sent to your email.' });
+    if (!email) return setMsg({ error: 'Type your email above first.' });
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin });
+    setMsg(error ? { error: error.message } : { ok: 'Check your email for a link to set a new password.' });
   }
 
   return (
     <form className="screen" onSubmit={submit}>
-      <div className="auth">
-        <h2>Sign In</h2>
-        <label className="field"><span>Email</span>
-          <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-        <label className="field"><span>Password</span>
-          <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-        <div className="hint right">Forgot password? <button type="button" onClick={reset}>Reset Password</button></div>
-        {msg.error && <p className="error">{msg.error}</p>}
-        {msg.ok && <p className="success">{msg.ok}</p>}
-        <div className="spacer" />
-        <button className="btn btn-primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign In'}</button>
-        <div className="hint">Don't have an account? <button type="button" onClick={() => go('signup')}>Sign Up</button></div>
-        <div className="footer-band" />
-      </div>
+      <Header title="Sign in" />
+      <label className="field"><span>Email</span>
+        <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+      <label className="field"><span>Password</span>
+        <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+      {msg.error && <p className="error">{msg.error}</p>}
+      {msg.ok && <p className="success">{msg.ok}</p>}
+      <div className="grow" />
+      <button className="btn btn-primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+      <p className="note"><button type="button" className="link" onClick={reset}>Forgot password?</button></p>
+      <p className="note">New here? <button type="button" className="link" onClick={() => go('signup')}>Create account</button></p>
     </form>
   );
 }
 
 function SignUp({ go, onSent }) {
-  const [f, setF] = useState({ name: '', phone: '', email: '', password: '', password2: '', class_id: '' });
-  const [classes, setClasses] = useState([]);
+  const [f, setF] = useState({ name: '', phone: '', email: '', password: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    supabase.from('classes').select('id, name').order('sort_order').then(({ data }) => setClasses(data || []));
-  }, []);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
   async function submit(e) {
     e.preventDefault();
-    if (f.password.length < 8) return setError('Use at least 8 characters for the password.');
-    if (f.password !== f.password2) return setError('Passwords do not match.');
+    if (f.password.length < 8) return setError('Password needs at least 8 characters.');
     setBusy(true); setError('');
     const { data, error } = await supabase.auth.signUp({
-      email: f.email.trim(),
-      password: f.password,
-      options: { data: { full_name: f.name.trim(), phone: f.phone.trim(), class_id: f.class_id || undefined } },
+      email: f.email.trim(), password: f.password,
+      options: { data: { full_name: f.name.trim(), phone: f.phone.trim() }, emailRedirectTo: window.location.origin },
     });
     setBusy(false);
     if (error) return setError(error.message);
@@ -99,24 +83,15 @@ function SignUp({ go, onSent }) {
 
   return (
     <form className="screen" onSubmit={submit}>
-      <div className="auth">
-        <h2 style={{ marginTop: '6vh' }}>Sign Up</h2>
-        <label className="field"><span>Name</span><input required value={f.name} onChange={set('name')} autoComplete="name" /></label>
-        <label className="field"><span>Mobile Number</span><input required type="tel" value={f.phone} onChange={set('phone')} placeholder="+234…" autoComplete="tel" /></label>
-        <label className="field"><span>Email</span><input required type="email" value={f.email} onChange={set('email')} autoComplete="email" /></label>
-        <label className="field"><span>Class you teach</span>
-          <select required value={f.class_id} onChange={set('class_id')}>
-            <option value="">Choose class…</option>
-            {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select></label>
-        <label className="field"><span>Password</span><input required type="password" value={f.password} onChange={set('password')} autoComplete="new-password" /></label>
-        <label className="field"><span>Re-enter Password</span><input required type="password" value={f.password2} onChange={set('password2')} autoComplete="new-password" /></label>
-        {error && <p className="error">{error}</p>}
-        <div className="spacer" />
-        <button className="btn btn-primary" disabled={busy}>{busy ? 'Creating account…' : 'Continue'}</button>
-        <div className="hint">Already have an account? <button type="button" onClick={() => go('signin')}>Sign In</button></div>
-        <div className="footer-band" />
-      </div>
+      <Header title="Create account" />
+      <label className="field"><span>Your full name</span><input required value={f.name} onChange={set('name')} autoComplete="name" placeholder="e.g. Mrs. Grace Okafor" /></label>
+      <label className="field"><span>Phone (WhatsApp)</span><input required type="tel" value={f.phone} onChange={set('phone')} autoComplete="tel" placeholder="080…" /></label>
+      <label className="field"><span>Email</span><input required type="email" value={f.email} onChange={set('email')} autoComplete="email" /></label>
+      <label className="field"><span>Choose a password</span><input required type="password" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder="At least 8 characters" /></label>
+      {error && <p className="error">{error}</p>}
+      <div className="grow" />
+      <button className="btn btn-primary" disabled={busy}>{busy ? 'Please wait…' : 'Create account'}</button>
+      <p className="note">Already have an account? <button type="button" className="link" onClick={() => go('signin')}>Sign in</button></p>
     </form>
   );
 }
@@ -128,7 +103,7 @@ function Verify({ go, email }) {
 
   function change(i, v) {
     const clean = v.replace(/\D/g, '');
-    if (clean.length > 1) { // pasted code
+    if (clean.length > 1) {
       const next = clean.slice(0, 6).split('');
       setDigits([...next, ...Array(6 - next.length).fill('')]);
       refs.current[Math.min(next.length, 5)]?.focus();
@@ -142,35 +117,32 @@ function Verify({ go, email }) {
   async function verify(e) {
     e.preventDefault();
     const token = digits.join('');
-    if (token.length !== 6) return setMsg({ error: 'Enter the 6-digit code from your email.' });
+    if (token.length !== 6) return setMsg({ error: 'Enter the 6 numbers from the email.' });
     const { error } = await supabase.auth.verifyOtp({ email, token, type: 'signup' });
     if (error) setMsg({ error: error.message });
   }
   async function resend() {
     const { error } = await supabase.auth.resend({ type: 'signup', email });
-    setMsg(error ? { error: error.message } : { ok: 'A new code is on its way.' });
+    setMsg(error ? { error: error.message } : { ok: 'Sent again. Check your inbox and spam folder.' });
   }
 
   return (
     <form className="screen" onSubmit={verify}>
-      <div className="auth">
-        <button type="button" className="back" onClick={() => go('signup')} aria-label="Back">‹</button>
-        <div className="illustration">✉️</div>
-        <h2 style={{ margin: '16px 0 6px' }}>Verify your email</h2>
-        <p className="hint">We have sent a verification code (and link) to<br /><b>{email}</b></p>
-        <div className="otp">
-          {digits.map((d, i) => (
-            <input key={i} ref={(el) => (refs.current[i] = el)} inputMode="numeric" maxLength={6} value={d}
-              onChange={(e) => change(i, e.target.value)}
-              onKeyDown={(e) => e.key === 'Backspace' && !d && i > 0 && refs.current[i - 1]?.focus()} aria-label={`Digit ${i + 1}`} />
-          ))}
-        </div>
-        {msg.error && <p className="error">{msg.error}</p>}
-        {msg.ok && <p className="success">{msg.ok}</p>}
-        <button className="btn btn-primary">Verify</button>
-        <div className="hint">Didn't receive code? <button type="button" onClick={resend}>Resend code</button></div>
-        <div className="hint">Clicked the link in the email instead? <button type="button" onClick={() => go('signin')}>Sign In</button></div>
+      <Header title="Check your email" />
+      <p className="note">We sent a message to <b>{email}</b>.<br />Tap the link in it, or type the code here.</p>
+      <div className="otp">
+        {digits.map((d, i) => (
+          <input key={i} ref={(el) => (refs.current[i] = el)} inputMode="numeric" maxLength={6} value={d}
+            onChange={(e) => change(i, e.target.value)}
+            onKeyDown={(e) => e.key === 'Backspace' && !d && i > 0 && refs.current[i - 1]?.focus()} aria-label={`Number ${i + 1}`} />
+        ))}
       </div>
+      {msg.error && <p className="error">{msg.error}</p>}
+      {msg.ok && <p className="success">{msg.ok}</p>}
+      <div className="grow" />
+      <button className="btn btn-primary">Continue</button>
+      <p className="note">No email? <button type="button" className="link" onClick={resend}>Send again</button></p>
+      <p className="note"><button type="button" className="link" onClick={() => go('signin')}>Back to sign in</button></p>
     </form>
   );
 }

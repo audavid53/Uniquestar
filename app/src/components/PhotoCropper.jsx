@@ -40,12 +40,12 @@ export default function PhotoCropper({ bitmap, onChange }) {
       <div className="cropper" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <canvas ref={canvas} aria-label="Passport crop preview" />
       </div>
-      <label className="traits" style={{ display: 'block', maxWidth: 260, margin: '0 auto' }}>
-        <span className="muted">Zoom</span>
+      <label style={{ display: 'block', maxWidth: 260, margin: '0 auto' }}>
+        <span className="note" style={{ display: 'block' }}>Zoom</span>
         <input type="range" min="1" max="3" step="0.05" value={view.zoom} style={{ width: '100%' }}
           onChange={(e) => setView({ ...view, cx: box.x + box.w / 2, cy: box.y + box.h / 2, zoom: Number(e.target.value) })} />
       </label>
-      <p className="muted" style={{ textAlign: 'center' }}>Drag the photo so the head and shoulders fill the frame.</p>
+      <p className="note">Drag the photo so the face and shoulders fill the frame.</p>
     </div>
   );
 }

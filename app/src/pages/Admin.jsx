@@ -2,118 +2,139 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { supabase, fullName } from '../supabase.js';
 
 export default function Admin({ ctx }) {
-  const { notify, session, terms, reload } = ctx;
-  const [links, setLinks] = useState([]);
+  const { notify, session, terms, subjects, reload } = ctx;
+  const [links, setLinks] = useState(null);
   const [people, setPeople] = useState([]);
   const [busy, setBusy] = useState('');
+  const [section, setSection] = useState('requests');
 
   const load = useCallback(async () => {
     const [l, p] = await Promise.all([
-      supabase.from('teacher_classes').select('teacher_id, class_id, approved, requested_at, teacher:profiles!teacher_id(full_name, phone), class:classes(name)').order('requested_at', { ascending: false }),
-      supabase.from('profiles').select('*').order('created_at'),
+      supabase.from('teacher_classes').select('teacher_id, class_id, approved, subject_ids, requested_at, teacher:profiles!teacher_id(full_name, phone), class:classes(name, sort_order)').order('requested_at', { ascending: false }),
+      supabase.from('profiles').select('*').order('full_name'),
     ]);
     if (l.error || p.error) return notify((l.error || p.error).message);
     setLinks(l.data); setPeople(p.data);
   }, [notify]);
   useEffect(() => { load(); }, [load]);
 
-  async function approve(l, ok) {
+  const what = (l) => (l.subject_ids
+    ? l.subject_ids.map((id) => subjects.find((s) => s.id === id)?.name).filter(Boolean).join(', ')
+    : 'Class teacher');
+
+  async function decide(l, ok) {
     const q = supabase.from('teacher_classes');
     const { error } = ok
       ? await q.update({ approved: true, approved_by: session.user.id }).match({ teacher_id: l.teacher_id, class_id: l.class_id })
       : await q.delete().match({ teacher_id: l.teacher_id, class_id: l.class_id });
     if (error) return notify(error.message);
-    notify(ok ? 'Approved.' : 'Removed.');
+    notify(ok ? 'Approved ✓' : 'Removed');
     load();
   }
   async function setRole(p, role) {
+    if (!window.confirm(`Make ${p.full_name || 'this person'} ${role === 'admin' ? 'an admin (sees everything)' : 'a teacher'}?`)) return;
     const { error } = await supabase.from('profiles').update({ role }).eq('id', p.id);
     if (error) return notify(error.message);
     load();
   }
   async function saveTerm(t, patch) {
-    if (patch.is_current) await supabase.from('terms').update({ is_current: false }).neq('id', t.id);
+    if (patch.is_current) {
+      const r = await supabase.from('terms').update({ is_current: false }).neq('id', t.id);
+      if (r.error) return notify(r.error.message);
+    }
     const { error } = await supabase.from('terms').update(patch).eq('id', t.id);
     if (error) return notify(error.message);
-    notify('Term saved.');
+    notify('Saved ✓');
     reload();
   }
-  async function importAllPhotos() {
-    const { data, error } = await supabase.from('students').select('id, surname, first_name, other_names')
-      .not('drive_file_id', 'is', null).is('photo_path', null);
+  async function importAll() {
+    const { data, error } = await supabase.from('students').select('id, surname, first_name, other_names').not('drive_file_id', 'is', null).is('photo_path', null);
     if (error) return notify(error.message);
-    let ok = 0; const failed = [];
+    let ok = 0; let first = '';
     for (const [i, s] of data.entries()) {
-      setBusy(`Importing ${i + 1} of ${data.length}…`);
+      setBusy(`Getting photo ${i + 1} of ${data.length}…`);
       const r = await supabase.functions.invoke('import-drive-photo', { body: { student_id: s.id } });
-      if (r.error || r.data?.error) failed.push(`${fullName(s)}: ${r.data?.error || r.error.message}`); else ok += 1;
+      if (r.error || r.data?.error) first ||= `${fullName(s)}: ${r.data?.error || r.error.message}`; else ok += 1;
     }
     setBusy('');
-    notify(data.length ? `Imported ${ok} of ${data.length}.${failed.length ? ' ' + failed[0] : ''}` : 'All Drive photos already imported.');
+    notify(data.length ? `${ok} of ${data.length} photos brought in.${first ? ' ' + first : ''}` : 'All Drive photos are already in.');
   }
 
-  const pending = links.filter((l) => !l.approved);
+  if (!links) return <div className="loading">Loading…</div>;
+  const waiting = links.filter((l) => !l.approved);
+  const approved = links.filter((l) => l.approved);
+
   return (
     <>
-      <div className="card">
-        <h3>Class requests {pending.length > 0 && <span className="chip warn">{pending.length} waiting</span>}</h3>
-        {links.length === 0 && <div className="muted">No teachers have registered yet.</div>}
-        {links.map((l) => (
-          <div key={l.teacher_id + l.class_id} className="list-item" style={{ cursor: 'default' }}>
-            <div className="main">
-              <div className="title">{l.teacher?.full_name || 'Teacher'} → {l.class?.name}</div>
-              <div className="meta">{l.teacher?.phone || ''} · {new Date(l.requested_at).toLocaleDateString()}</div>
+      <div className="pills">
+        {[['requests', `Requests (${waiting.length})`], ['staff', 'Staff'], ['terms', 'Terms'], ['photos', 'Photos']].map(([k, l]) => (
+          <button key={k} className={`pill ${section === k ? 'on' : ''}`} onClick={() => setSection(k)}>{l}</button>
+        ))}
+      </div>
+
+      {section === 'requests' && (
+        <>
+          <div className="card">
+            {waiting.length === 0 && <div className="empty">No one is waiting. New teachers appear here after they create an account and add their classes.</div>}
+            {waiting.map((l) => (
+              <div key={l.teacher_id + l.class_id} className="row" style={{ cursor: 'default', flexWrap: 'wrap' }}>
+                <div className="main">
+                  <div className="name">{l.teacher?.full_name || 'Teacher'} · {l.class?.name}</div>
+                  <div className="sub">{what(l)}{l.teacher?.phone ? ` · ${l.teacher.phone}` : ''}</div>
+                </div>
+                <button className="btn btn-primary" style={{ width: 'auto', padding: '10px 18px' }} onClick={() => decide(l, true)}>Approve</button>
+                <button className="link danger" onClick={() => decide(l, false)}>Decline</button>
+              </div>
+            ))}
+          </div>
+          {approved.length > 0 && <div className="section-title">Approved</div>}
+          <div className="card">
+            {approved.sort((a, b) => (a.class?.sort_order ?? 0) - (b.class?.sort_order ?? 0)).map((l) => (
+              <div key={l.teacher_id + l.class_id} className="row" style={{ cursor: 'default' }}>
+                <div className="main"><div className="name">{l.class?.name} · {l.teacher?.full_name}</div><div className="sub">{what(l)}</div></div>
+                <button className="link danger" onClick={() => window.confirm('Remove this teacher from the class?') && decide(l, false)}>Remove</button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {section === 'staff' && (
+        <div className="card">
+          {people.map((p) => (
+            <div key={p.id} className="row" style={{ cursor: 'default' }}>
+              <div className="main"><div className="name">{p.full_name || '(no name)'}</div><div className="sub">{p.role === 'admin' ? 'Admin' : 'Teacher'}{p.phone ? ` · ${p.phone}` : ''}</div></div>
+              {p.id !== session.user.id && <button className="link" onClick={() => setRole(p, p.role === 'admin' ? 'teacher' : 'admin')}>{p.role === 'admin' ? 'Make teacher' : 'Make admin'}</button>}
             </div>
-            {l.approved
-              ? <><span className="chip ok">Approved</span><button className="linkish" onClick={() => approve(l, false)}>Remove</button></>
-              : <><button className="btn btn-primary btn-small" onClick={() => approve(l, true)}>Approve</button>
-                <button className="linkish" onClick={() => approve(l, false)}>Reject</button></>}
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
 
-      <div className="card">
-        <h3>Staff</h3>
-        {people.map((p) => (
-          <div key={p.id} className="list-item" style={{ cursor: 'default' }}>
-            <div className="main"><div className="title">{p.full_name || '(no name)'}</div><div className="meta">{p.phone || ''}</div></div>
-            <span className={`chip ${p.role === 'admin' ? 'ok' : ''}`}>{p.role}</span>
-            {p.id !== session.user.id && (p.role === 'admin'
-              ? <button className="linkish" onClick={() => setRole(p, 'teacher')}>Make teacher</button>
-              : <button className="linkish" onClick={() => setRole(p, 'admin')}>Make admin</button>)}
-          </div>
-        ))}
-      </div>
+      {section === 'terms' && terms.map((t) => <TermCard key={t.id} t={t} onSave={(patch) => saveTerm(t, patch)} />)}
 
-      <div className="card">
-        <h3>Terms</h3>
-        {terms.map((t) => <TermRow key={t.id} t={t} onSave={(patch) => saveTerm(t, patch)} />)}
-      </div>
-
-      <div className="card">
-        <h3>Photos</h3>
-        <p className="muted">Imports every matched Drive photo for all classes and crops it to passport size.
-          The Drive photo folders must be shared as “Anyone with the link – Viewer” while this runs; un-share afterwards.</p>
-        <button className="btn btn-ghost btn-small" onClick={importAllPhotos} disabled={!!busy}>Import all Drive photos</button>
-        {busy && <span className="muted"> {busy}</span>}
-      </div>
+      {section === 'photos' && (
+        <div className="card pad">
+          <h3>Bring in every Drive photo</h3>
+          <p className="hello" style={{ margin: '8px 0 14px' }}>For all classes at once. First share the photo folders in Google Drive as “Anyone with the link – Viewer”, run this, then stop sharing.</p>
+          <button className="btn btn-primary" disabled={!!busy} onClick={importAll}>{busy || 'Bring in photos'}</button>
+        </div>
+      )}
     </>
   );
 }
 
-function TermRow({ t, onSave }) {
-  const [v, setV] = useState({ school_days: t.school_days ?? '', starts_on: t.starts_on ?? '', ends_on: t.ends_on ?? '' });
+function TermCard({ t, onSave }) {
+  const [days, setDays] = useState(t.school_days ?? '');
+  const [ends, setEnds] = useState(t.ends_on ?? '');
   return (
-    <div style={{ borderBottom: '1px solid #eef0f4', padding: '8px 0' }}>
-      <div className="toolbar" style={{ marginBottom: 4 }}>
-        <b style={{ flex: 1 }}>{t.name} {t.session}</b>
-        {t.is_current ? <span className="chip ok">Current</span> : <button className="linkish" onClick={() => onSave({ is_current: true })}>Make current</button>}
+    <div className="card pad">
+      <div className="score-top"><span className="name">{t.name} {t.session}</span>
+        {t.is_current ? <span className="tag ok">Current term</span> : <button className="link" onClick={() => onSave({ is_current: true })}>Make current</button>}</div>
+      <div className="two">
+        <label className="field"><span>School days</span><input inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ''))} /></label>
+        <label className="field"><span>Last day</span><input type="date" value={ends} onChange={(e) => setEnds(e.target.value)} /></label>
       </div>
-      <div className="grid2">
-        <label className="field"><span>School days</span><input inputMode="numeric" value={v.school_days} onChange={(e) => setV({ ...v, school_days: e.target.value.replace(/\D/g, '') })} /></label>
-        <label className="field"><span>Ends on (for age)</span><input type="date" value={v.ends_on} onChange={(e) => setV({ ...v, ends_on: e.target.value })} /></label>
-      </div>
-      <button className="btn btn-ghost btn-small" onClick={() => onSave({ school_days: v.school_days === '' ? null : Number(v.school_days), ends_on: v.ends_on || null })}>Save</button>
+      <button className="btn btn-soft" onClick={() => onSave({ school_days: days === '' ? null : Number(days), ends_on: ends || null })}>Save</button>
     </div>
   );
 }
