@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { supabase, fullName } from '../supabase.js';
 import { functionError } from '../lib/functionError.js';
+import TeachPicker from '../components/TeachPicker.jsx';
+import { groupByClass, holders, keyOf, normalise, parseKey, summary } from '../lib/teaching.js';
 
 export const DUTIES = {
   finance: 'Financial administrator',
@@ -18,16 +20,17 @@ const DUTY_HELP = {
 };
 
 export default function Admin({ ctx }) {
-  const { notify, session, terms, subjects, reload } = ctx;
+  const { notify, session, terms, subjects, classes, reload } = ctx;
   const [links, setLinks] = useState(null);
   const [people, setPeople] = useState([]);
   const [busy, setBusy] = useState('');
   const [section, setSection] = useState('requests');
   const [staff, setStaff] = useState(null);
+  const [teacher, setTeacher] = useState(null);
 
   const load = useCallback(async () => {
     const [l, p] = await Promise.all([
-      supabase.from('teacher_classes').select('teacher_id, class_id, approved, subject_ids, requested_at, teacher:profiles!teacher_id(full_name, phone), class:classes(name, sort_order)').order('requested_at', { ascending: false }),
+      supabase.from('teacher_assignments').select('id, teacher_id, class_id, subject_id, approved, requested_at').order('requested_at'),
       supabase.from('profiles').select('*').order('full_name'),
     ]);
     if (l.error || p.error) return notify((l.error || p.error).message);
@@ -35,17 +38,18 @@ export default function Admin({ ctx }) {
   }, [notify]);
   useEffect(() => { load(); }, [load]);
 
-  const what = (l) => (l.subject_ids
-    ? l.subject_ids.map((id) => subjects.find((s) => s.id === id)?.name).filter(Boolean).join(', ')
-    : 'Class teacher');
+  const nameOf = (id) => people.find((p) => p.id === id)?.full_name || 'Teacher';
 
-  async function decide(l, ok) {
-    const q = supabase.from('teacher_classes');
-    const { error } = ok
-      ? await q.update({ approved: true, approved_by: session.user.id }).match({ teacher_id: l.teacher_id, class_id: l.class_id })
-      : await q.delete().match({ teacher_id: l.teacher_id, class_id: l.class_id });
+  async function approveAll(teacherId) {
+    const { error } = await supabase.from('teacher_assignments').update({ approved: true, approved_by: session.user.id })
+      .eq('teacher_id', teacherId).eq('approved', false);
     if (error) return notify(error.message);
-    notify(ok ? 'Approved ✓' : 'Removed');
+    notify('Approved ✓');
+    load();
+  }
+  async function decline(line) {
+    const { error } = await supabase.from('teacher_assignments').delete().eq('id', line.id);
+    if (error) return notify(error.message);
     load();
   }
   async function saveTerm(t, patch) {
@@ -74,42 +78,68 @@ export default function Admin({ ctx }) {
 
   if (!links) return <div className="loading">Loading…</div>;
   const waiting = links.filter((l) => !l.approved);
-  const approved = links.filter((l) => l.approved);
+  const waitingBy = [...waiting.reduce((m, l) => m.set(l.teacher_id, [...(m.get(l.teacher_id) || []), l]), new Map())];
 
   return (
     <>
       <div className="pills">
-        {[['requests', `Requests (${waiting.length})`], ['staff', 'Staff'], ['terms', 'Terms'], ['photos', 'Photos']].map(([k, l]) => (
+        {[['requests', `Requests (${waitingBy.length})`], ['teachers', 'Teachers'], ['byclass', 'By class'], ['staff', 'Duties'], ['terms', 'Terms'], ['photos', 'Photos']].map(([k, l]) => (
           <button key={k} className={`pill ${section === k ? 'on' : ''}`} onClick={() => setSection(k)}>{l}</button>
         ))}
       </div>
 
       {section === 'requests' && (
         <>
-          <div className="card">
-            {waiting.length === 0 && <div className="empty">No one is waiting. New teachers appear here after they create an account and add their classes.</div>}
-            {waiting.map((l) => (
-              <div key={l.teacher_id + l.class_id} className="row" style={{ cursor: 'default', flexWrap: 'wrap' }}>
-                <div className="main">
-                  <div className="name">{l.teacher?.full_name || 'Teacher'} · {l.class?.name}</div>
-                  <div className="sub">{what(l)}{l.teacher?.phone ? ` · ${l.teacher.phone}` : ''}</div>
+          {waitingBy.length === 0 && <div className="card"><div className="empty">No one is waiting. Teachers appear here after they create an account and send what they teach.</div></div>}
+          {waitingBy.map(([tid, rows]) => {
+            const person = people.find((p) => p.id === tid);
+            return (
+              <div key={tid} className="card pad">
+                <div className="score-top">
+                  <span className="name">{person?.full_name || 'Teacher'}</span>
+                  {person?.phone && <span className="sub">{person.phone}</span>}
                 </div>
-                <button className="btn btn-primary" style={{ width: 'auto', padding: '10px 18px' }} onClick={() => decide(l, true)}>Approve</button>
-                <button className="link danger" onClick={() => decide(l, false)}>Decline</button>
+                {groupByClass(rows, classes, subjects).map((g) => (
+                  <div key={g.cls.id}>
+                    <div className="section-title" style={{ margin: '10px 0 4px' }}>{g.cls.name}</div>
+                    {g.lines.map((l) => (
+                      <div key={l.id} className="line">
+                        <span>{l.label}</span>
+                        <button className="link danger" onClick={() => decline(l)}>Decline</button>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+                <button className="btn btn-primary" style={{ marginTop: 12 }} onClick={() => approveAll(tid)}>Approve all ({rows.length})</button>
               </div>
-            ))}
-          </div>
-          {approved.length > 0 && <div className="section-title">Approved</div>}
+            );
+          })}
+        </>
+      )}
+
+      {section === 'teachers' && (
+        <>
+          <p className="hello">Tap a teacher to set every class and subject they teach. Changes apply straight away.</p>
           <div className="card">
-            {approved.sort((a, b) => (a.class?.sort_order ?? 0) - (b.class?.sort_order ?? 0)).map((l) => (
-              <div key={l.teacher_id + l.class_id} className="row" style={{ cursor: 'default' }}>
-                <div className="main"><div className="name">{l.class?.name} · {l.teacher?.full_name}</div><div className="sub">{what(l)}</div></div>
-                <button className="link danger" onClick={() => window.confirm('Remove this teacher from the class?') && decide(l, false)}>Remove</button>
-              </div>
-            ))}
+            {people.map((p) => {
+              const rows = links.filter((l) => l.teacher_id === p.id && l.approved);
+              return (
+                <div key={p.id} className="row" onClick={() => setTeacher(p)}>
+                  <div className="main">
+                    <div className="name">{p.full_name || '(no name)'}</div>
+                    <div className="sub">{summary(rows, classes, subjects) || (p.role === 'admin' ? 'Administrator' : 'Not teaching anything yet')}</div>
+                  </div>
+                  <span className="chev">›</span>
+                </div>
+              );
+            })}
           </div>
         </>
       )}
+      {teacher && <TeacherSheet person={teacher} rows={links.filter((l) => l.teacher_id === teacher.id)} classes={classes} subjects={subjects} notify={notify}
+        onClose={() => setTeacher(null)} onSaved={() => { setTeacher(null); load(); }} />}
+
+      {section === 'byclass' && <ByClass classes={classes} subjects={subjects} links={links} people={people} nameOf={nameOf} notify={notify} onChanged={load} />}
 
       {section === 'staff' && (
         <>
@@ -174,7 +204,7 @@ function StaffSheet({ person, notify, onClose, onSaved }) {
       <div className="sheet">
         <div className="grabber" />
         <div className="sheet-head"><h3>{person.full_name || 'Staff member'}</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
-        <p className="hello">Teaching classes are set under Requests. Extra duties:</p>
+        <p className="hello">Classes and subjects are set under Teachers. Extra duties:</p>
         {Object.entries(DUTIES).map(([k, label]) => (
           <label key={k} className="check">
             <input type="checkbox" checked={admin || roles.has(k)} disabled={admin} onChange={() => toggle(k)} />
@@ -188,5 +218,81 @@ function StaffSheet({ person, notify, onClose, onSaved }) {
         <button className="btn btn-primary" style={{ marginTop: 12 }} onClick={save}>Save</button>
       </div>
     </div>
+  );
+}
+
+/** Everything one teacher teaches, set by the admin in one go (approved straight away). */
+function TeacherSheet({ person, rows, classes, subjects, notify, onClose, onSaved }) {
+  const [picked, setPicked] = useState(() => new Set(rows.map(keyOf)));
+  const [busy, setBusy] = useState(false);
+  const pending = rows.filter((r) => !r.approved).length;
+  async function save() {
+    setBusy(true);
+    const items = [...normalise(picked)].map(parseKey);
+    const { error } = await supabase.rpc('admin_set_assignments', { p_teacher: person.id, p_items: items });
+    setBusy(false);
+    if (error) return notify(error.message);
+    notify('Saved ✓');
+    onSaved();
+  }
+  return (
+    <div className="sheet-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="sheet">
+        <div className="grabber" />
+        <div className="sheet-head sticky"><h3>{person.full_name || 'Teacher'}</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
+        <p className="hello">Tick what {person.full_name?.split(' ')[0] || 'they'} teach{person.full_name ? 'es' : ''}. Untick to take a class or subject away.{pending ? ` Saving also approves the ${pending} waiting.` : ''}</p>
+        <TeachPicker classes={classes} subjects={subjects} value={picked} onChange={setPicked} />
+        <button className="btn btn-primary fab-in-sheet" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+    </div>
+  );
+}
+
+/** One class at a time: who is class teacher and who teaches each subject. Changing a name moves it. */
+function ByClass({ classes, subjects, links, people, nameOf, notify, onChanged }) {
+  const [classId, setClassId] = useState(classes[0]?.id);
+  const [busy, setBusy] = useState('');
+  const cls = classes.find((c) => c.id === classId);
+  const lines = [{ id: null, name: 'Class teacher' }, ...subjects.filter((s) => s.class_id === classId)];
+
+  async function assign(subjectId, teacherId) {
+    const label = subjectId ? subjects.find((s) => s.id === subjectId)?.name : 'class teacher';
+    const current = holders(links, classId, subjectId);
+    if (current.length && !window.confirm(teacherId
+      ? `Give ${cls.name} ${label} to ${nameOf(teacherId)}? ${current.map(nameOf).join(', ')} will no longer have it.`
+      : `Remove ${current.map(nameOf).join(', ')} from ${cls.name} ${label}?`)) return;
+    setBusy(subjectId || 'class');
+    const { error } = await supabase.rpc('admin_set_teacher', { p_class: classId, p_subject: subjectId, p_teacher: teacherId || null });
+    setBusy('');
+    if (error) return notify(error.message);
+    notify('Saved ✓');
+    onChanged();
+  }
+
+  return (
+    <>
+      <label className="field"><span>Class</span>
+        <select value={classId} onChange={(e) => setClassId(e.target.value)}>
+          {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      </label>
+      <div className="card pad">
+        {lines.map((l) => {
+          const who = holders(links, classId, l.id);
+          const value = who.length === 1 ? who[0] : who.length ? 'several' : '';
+          return (
+            <label key={l.id || 'class'} className="field assign">
+              <span>{l.id ? l.name : <b>Class teacher</b>}</span>
+              <select value={value} disabled={busy === (l.id || 'class')} onChange={(e) => assign(l.id, e.target.value)}>
+                <option value="">{l.id ? '— nobody yet —' : '— no class teacher —'}</option>
+                {who.length > 1 && <option value="several" disabled>{who.map(nameOf).join(', ')}</option>}
+                {people.map((p) => <option key={p.id} value={p.id}>{p.full_name || '(no name)'}</option>)}
+              </select>
+            </label>
+          );
+        })}
+      </div>
+      <p className="note">The class teacher already covers every subject; a subject teacher is only needed when someone else teaches it.</p>
+    </>
   );
 }

@@ -192,3 +192,21 @@ input.caps { text-transform: uppercase; }
 .sync.bad { background: #fbe3e3; color: var(--bad); }
 .sync .link { margin-left: 6px; font-weight: 700; }
 .score-top .name .dot { display: inline-block; margin-right: 6px; vertical-align: middle; }
+
+/* teaching picker (teacher request + admin) */
+.picker { display: grid; gap: 8px; padding-bottom: 84px; }
+.pick-class { border: 1.5px solid var(--line); border-radius: 14px; background: #fff; overflow: hidden; }
+.pick-class.on { border-color: var(--navy); }
+.pick-head { width: 100%; display: flex; align-items: center; gap: 10px; padding: 14px; background: none; border: 0; font: inherit; cursor: pointer; text-align: left; }
+.pick-head b { flex: 1; font-size: 16px; }
+.pick-class.on .pick-head .tag { background: var(--blue-soft); color: var(--navy); }
+.pick-body { padding: 0 12px 6px; }
+.pick-or { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin: 10px 2px 8px; }
+.check.strong small { color: var(--muted); font-weight: 500; }
+.fab-in-sheet { position: sticky; bottom: 0; margin-top: -68px; box-shadow: 0 8px 22px rgba(74,143,231,.4); }
+.line { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid #f0f1f5; font-weight: 600; }
+.line span { flex: 1; }
+.line:last-child { border-bottom: 0; }
+.score-top .sub { font-size: 13px; color: var(--muted); }
+.field.assign { margin-bottom: 14px; }
+.field.assign > span { font-size: 13px; color: var(--ink); }

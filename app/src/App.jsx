@@ -12,6 +12,7 @@ import Subjects from './pages/Subjects.jsx';
 import Admin from './pages/Admin.jsx';
 import { HEADS } from './roles.js';
 import { flush, pendingCount, startScoreSync } from './lib/scoreQueue.js';
+import { assignmentsFrom } from './lib/teaching.js';
 
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -71,7 +72,7 @@ function Shell({ session }) {
     const uid = session.user.id;
     const [profile, links, classes, terms, subjects] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', uid).maybeSingle(),
-      supabase.from('teacher_classes').select('class_id, approved, subject_ids').eq('teacher_id', uid),
+      supabase.from('teacher_assignments').select('id, class_id, subject_id, approved').eq('teacher_id', uid),
       supabase.from('classes').select('*').order('sort_order'),
       supabase.from('terms').select('*').order('session').order('name'),
       supabase.from('subjects').select('id, class_id, name, sort_order').order('sort_order'),
@@ -87,10 +88,7 @@ function Shell({ session }) {
   const assignments = useMemo(() => {
     if (!state) return [];
     if (isAdmin) return state.classes.map((cls) => ({ cls, full: true, subjectIds: null }));
-    return state.links.filter((l) => l.approved)
-      .map((l) => ({ cls: state.classes.find((c) => c.id === l.class_id), full: !l.subject_ids, subjectIds: l.subject_ids }))
-      .filter((a) => a.cls)
-      .sort((a, b) => a.cls.sort_order - b.cls.sort_order);
+    return assignmentsFrom(state.links, state.classes);
   }, [state, isAdmin]);
 
   const current = assignments.find((a) => a.cls.id === classId) || assignments[0];
