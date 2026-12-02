@@ -168,17 +168,6 @@ function Shell({ session }) {
             ))}
           </div>
         )}
-        {assignments.length > 1 && (
-          <div className="drawer-sec">
-            <span>Switch class</span>
-            {assignments.map((a) => (
-              <button key={a.cls.id} className={`drawer-item ${a.cls.id === current?.cls.id ? 'on' : ''}`} onClick={() => switchClass(a)}>
-                <span className="i">🏫</span>{a.cls.name}
-                <small className={progress[a.cls.id]?.done ? 'ok' : ''}>{progress[a.cls.id] ? `${progress[a.cls.id].done ? '✓ ' : ''}${progress[a.cls.id].label}` : a.full ? 'Class teacher' : 'Subjects'}</small>
-              </button>
-            ))}
-          </div>
-        )}
         {schoolPages.length > 0 && (
           <div className="drawer-sec">
             <span>School</span>
@@ -202,23 +191,44 @@ function Shell({ session }) {
   );
 }
 
-/** Classes docked under the top bar: tap one to switch, each shows whether its work is done. */
+/** Class picker docked under the top bar: a dropdown of the teacher's classes, each with what's done. */
 function ClassDock({ assignments, current, progress, onPick }) {
-  const onRef = useRef(null);
-  useEffect(() => { onRef.current?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, [current?.cls.id]);
+  const [open, setOpen] = useState(false);
+  const p = progress[current?.cls.id];
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (!e.target.closest?.('.dock')) setOpen(false); };
+    const esc = (e) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
+  }, [open]);
   return (
-    <nav className="dock" aria-label="Switch class">
-      {assignments.map((a) => {
-        const p = progress[a.cls.id];
-        const on = a.cls.id === current?.cls.id;
-        return (
-          <button key={a.cls.id} ref={on ? onRef : undefined} className={`dock-item ${on ? 'on' : ''} ${p?.done ? 'done' : ''}`} onClick={() => !on && onPick(a)} aria-current={on || undefined}>
-            <b>{a.cls.name}</b>
-            <small>{p ? `${p.done ? '✓ ' : ''}${p.label}` : '…'}</small>
-          </button>
-        );
-      })}
-    </nav>
+    <div className="dock">
+      <button className="dock-btn" onClick={() => setOpen(!open)} aria-haspopup="listbox" aria-expanded={open}>
+        <span className="k">Class</span>
+        <b>{current?.cls.name}</b>
+        {p && <span className={`tag ${p.done ? 'ok' : 'warn'}`}>{p.done ? '✓ ' : ''}{p.label}</span>}
+        <span className="caret">▾</span>
+      </button>
+      {open && (
+        <ul className="dock-menu" role="listbox" aria-label="Choose a class">
+          {assignments.map((a) => {
+            const q = progress[a.cls.id];
+            const on = a.cls.id === current?.cls.id;
+            return (
+              <li key={a.cls.id} role="option" aria-selected={on}>
+                <button className={on ? 'on' : ''} onClick={() => { setOpen(false); if (!on) onPick(a); }}>
+                  <b>{a.cls.name}</b>
+                  <small>{a.full ? 'Class teacher' : 'Subject teacher'}</small>
+                  <span className={`tag ${q?.done ? 'ok' : q ? 'warn' : ''}`}>{q ? `${q.done ? '✓ ' : ''}${q.label}` : '…'}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
   );
 }
 
