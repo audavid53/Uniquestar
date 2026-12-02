@@ -11,7 +11,7 @@ export const naira = (n) =>
   n === null || n === undefined ? '' : '₦' + Number(n).toLocaleString('en-NG', { maximumFractionDigits: 0 });
 
 export function fullName(s) {
-  return [s.surname, s.first_name, s.other_names].filter(Boolean).join(' ').trim();
+  return [s.surname, s.first_name, s.other_names].filter(Boolean).join(' ').trim().toUpperCase();
 }
 
 export function waLink(phone, text) {

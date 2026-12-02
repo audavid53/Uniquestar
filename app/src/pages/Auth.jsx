@@ -85,7 +85,7 @@ function SignUp({ go, onSent }) {
   return (
     <form className="screen" onSubmit={submit}>
       <Header title="Sign Up" />
-      <label className="field"><span>Name</span><input required value={f.name} onChange={set('name')} autoComplete="name" /></label>
+      <label className="field"><span>Name</span><input required className="caps" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value.toUpperCase() })} autoComplete="name" /></label>
       <label className="field"><span>Mobile Number</span><input required type="tel" value={f.phone} onChange={set('phone')} autoComplete="tel" /></label>
       <label className="field"><span>Email</span><input required type="email" value={f.email} onChange={set('email')} autoComplete="email" /></label>
       <label className="field"><span>Password (at least 8 characters)</span><input required type="password" value={f.password} onChange={set('password')} autoComplete="new-password" /></label>

@@ -94,8 +94,10 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   const fileRef = useRef(null);
   const box = useRef(null);
-  const ss = (k) => (e) => setS({ ...s, [k]: e.target.value });
-  const ff = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const NAMES = ['surname', 'first_name', 'other_names', 'father_name', 'mother_name'];
+  const val = (k, v) => (NAMES.includes(k) ? v.toUpperCase() : v); // names are always in capitals
+  const ss = (k) => (e) => setS({ ...s, [k]: val(k, e.target.value) });
+  const ff = (k) => (e) => setF({ ...f, [k]: val(k, e.target.value) });
   const ownFamily = familyId === 'new' || familyId === fam?.id;
 
   async function adjust() {
@@ -154,7 +156,11 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
     <div className="sheet-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="sheet" role="dialog" aria-label="Child">
         <div className="grabber" />
-        <div className="sheet-head"><h3>{student ? (s.first_name || s.surname) : 'New child'}</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
+        <div className="sheet-head sticky">
+          <h3>{student ? (s.first_name || s.surname) : 'NEW CHILD'}</h3>
+          <button className="btn btn-primary btn-save" disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</button>
+          <button className="x" onClick={onClose} aria-label="Close">✕</button>
+        </div>
 
         {photo
           ? <>
@@ -174,9 +180,9 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
           onChange={async (e) => { const file = e.target.files[0]; if (file) setPhoto({ bitmap: await loadBitmap(file), fresh: true }); }} />
 
         <div className="section-title">Child</div>
-        <label className="field"><span>Surname</span><input value={s.surname} onChange={ss('surname')} /></label>
-        <label className="field"><span>First name</span><input value={s.first_name} onChange={ss('first_name')} /></label>
-        <label className="field"><span>Other names</span><input value={s.other_names} onChange={ss('other_names')} /></label>
+        <label className="field"><span>Surname</span><input className="caps" value={s.surname} onChange={ss('surname')} /></label>
+        <label className="field"><span>First name</span><input className="caps" value={s.first_name} onChange={ss('first_name')} /></label>
+        <label className="field"><span>Other names</span><input className="caps" value={s.other_names} onChange={ss('other_names')} /></label>
         <div className="field"><span>Boy or girl?</span>
           <div className="choice">
             <button className={s.sex === 'Male' ? 'on' : ''} onClick={() => setS({ ...s, sex: 'Male' })}>Boy</button>
@@ -198,10 +204,10 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
             </select></label>
         )}
         <fieldset disabled={!ownFamily} style={{ border: 0, padding: 0, margin: 0 }}>
-          <label className="field"><span>Family surname</span><input value={f.surname} onChange={ff('surname')} /></label>
-          <label className="field"><span>Father's name</span><input value={f.father_name} onChange={ff('father_name')} /></label>
+          <label className="field"><span>Family surname</span><input className="caps" value={f.surname} onChange={ff('surname')} /></label>
+          <label className="field"><span>Father's name</span><input className="caps" value={f.father_name} onChange={ff('father_name')} /></label>
           <label className="field"><span>Father's WhatsApp</span><input type="tel" value={f.father_phone} onChange={ff('father_phone')} /></label>
-          <label className="field"><span>Mother's name</span><input value={f.mother_name} onChange={ff('mother_name')} /></label>
+          <label className="field"><span>Mother's name</span><input className="caps" value={f.mother_name} onChange={ff('mother_name')} /></label>
           <label className="field"><span>Mother's WhatsApp</span><input type="tel" value={f.mother_phone} onChange={ff('mother_phone')} /></label>
           <label className="field"><span>Home address</span><input value={f.address} onChange={ff('address')} /></label>
         </fieldset>

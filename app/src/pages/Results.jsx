@@ -8,19 +8,6 @@ const TERM_WORD = { '1st Term': 'FIRST TERM', '2nd Term': 'SECOND TERM', '3rd Te
 const n = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
 const fmt = (v) => (v === null || v === undefined || v === '' ? '' : String(Math.round(Number(v) * 100) / 100));
 
-export function suggestComment(first, average) {
-  const who = first || 'This pupil';
-  return {
-    A: `${who} has produced an excellent result this term. Keep up the outstanding work!`,
-    B2: `${who} has done very well this term. Keep aiming higher.`,
-    B3: `${who} has put in a good performance. With more effort, an excellent result is within reach.`,
-    C: `${who} has made average progress. More attention to studies will bring better results.`,
-    D: `${who} has passed but needs to work harder and practise more at home.`,
-    E: `${who} needs more support and dedication to improve next term.`,
-    F: `${who} needs serious improvement. Parents are invited to discuss support with the teacher.`,
-  }[gradeOf(average)] || '';
-}
-
 export default function Results({ ctx }) {
   const { cls, terms, currentTerm, notify, profile } = ctx;
   const [termId, setTermId] = useState(currentTerm.id);
@@ -66,8 +53,8 @@ export default function Results({ ctx }) {
       age: st.age || ageOn(st.date_of_birth, term.ends_on ? new Date(term.ends_on) : new Date()), sex: (st.sex || '').charAt(0),
       total_score: fmt(sum.total), average: fmt(sum.average), class_average: fmt(calc.classAverage),
       overall_grade: cls.template_key === 'pre_nursery' && sum.grade ? `${sum.grade} - ${remarkOf(sum.grade)}` : sum.grade,
-      comment: sh.comment || suggestComment(st.first_name, sum.average),
-      teacher: sh.teacher_name || profile.full_name || '',
+      comment: sh.comment || '',
+      teacher: (sh.teacher_name || profile.full_name || '').toUpperCase(),
       ...Object.fromEntries(TRAITS.map(([k]) => [k, sh.traits?.[k] || ''])),
     };
     let photo = null;
@@ -189,15 +176,14 @@ function ChildResult({ ctx, st, data, calc, term, busy, onDownload, onClose, onS
 
         <div className="section-title">Teacher's comment</div>
         <label className="field">
-          <textarea value={sh.comment || ''} placeholder={suggestComment(st.first_name, p.average)}
+          <textarea value={sh.comment || ''}
             onChange={(e) => onSheet({ comment: e.target.value })} onBlur={(e) => save({ comment: e.target.value })} />
         </label>
-        {!sh.comment && p.average !== null && <p className="note" style={{ textAlign: 'left', marginTop: -8 }}>Leave empty to use the suggested comment.</p>}
         <div className="two">
           <label className="field"><span>Days absent</span>
             <input inputMode="numeric" value={sh.days_absent ?? ''} onChange={(e) => onSheet({ days_absent: e.target.value.replace(/\D/g, '') })} onBlur={(e) => save({ days_absent: e.target.value })} /></label>
           <label className="field"><span>Teacher's name</span>
-            <input value={sh.teacher_name ?? profile.full_name ?? ''} onChange={(e) => onSheet({ teacher_name: e.target.value })} onBlur={(e) => save({ teacher_name: e.target.value })} /></label>
+            <input className="caps" value={sh.teacher_name ?? profile.full_name ?? ''} onChange={(e) => onSheet({ teacher_name: e.target.value.toUpperCase() })} onBlur={(e) => save({ teacher_name: e.target.value.toUpperCase() })} /></label>
         </div>
         <div className="two" style={{ marginTop: 6 }}>
           <button className="btn btn-soft" disabled={!p.subjectsTaken || !!busy} onClick={onDownload}>{busy || '⬇ Download'}</button>
