@@ -41,7 +41,7 @@ export default function Children({ ctx }) {
         </div>
       </div>
       {done < students.length && (
-        <p className="hello">Tap each child to check their name, boy/girl, birthday and parents' numbers, then press <b>Save</b>.</p>
+        <p className="hello">Tap each child to check their name, boy/girl, age and parents' numbers, then press <b>Save</b>.</p>
       )}
       <input className="search" type="search" placeholder="🔍  Search a child or parent" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="pills">
@@ -58,7 +58,7 @@ export default function Children({ ctx }) {
             </div>
             <div className="main">
               <div className="name">{s.first_name ? fullName(s) : `${s.surname} — add first name`}</div>
-              <div className="sub">{[s.sex, s.date_of_birth && new Date(s.date_of_birth).toLocaleDateString('en-GB')].filter(Boolean).join(' · ') || 'Details missing'}</div>
+              <div className="sub">{[s.sex, s.age && `Age ${s.age}`].filter(Boolean).join(' · ') || 'Details missing'}</div>
             </div>
             <span className={`dot ${s.reviewed ? 'ok' : 'warn'}`} title={s.reviewed ? 'Checked' : 'To check'} />
             <span className="chev">›</span>
@@ -85,7 +85,7 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
   const fam = student?.family || null;
   const [s, setS] = useState({
     surname: student?.surname || '', first_name: student?.first_name || '', other_names: student?.other_names || '',
-    sex: student?.sex || '', date_of_birth: student?.date_of_birth || '', reg_no: student?.reg_no || '',
+    sex: student?.sex || '', age: student?.age || '', reg_no: student?.reg_no || '',
   });
   const [f, setF] = useState(pickFamily(fam));
   const [familyId, setFamilyId] = useState(fam?.id || 'new');
@@ -120,7 +120,7 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
       }
       const row = {
         surname: s.surname.trim(), first_name: s.first_name.trim(), other_names: s.other_names.trim(),
-        sex: s.sex || null, date_of_birth: s.date_of_birth || null, reg_no: s.reg_no.trim() || null,
+        sex: s.sex || null, age: s.age || null, reg_no: s.reg_no.trim() || null,
         family_id: fid, class_id: cls.id, ...review,
       };
       let id = student?.id;
@@ -183,7 +183,9 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
             <button className={s.sex === 'Female' ? 'on' : ''} onClick={() => setS({ ...s, sex: 'Female' })}>Girl</button>
           </div>
         </div>
-        <label className="field"><span>Date of birth</span><input type="date" value={s.date_of_birth} onChange={ss('date_of_birth')} /></label>
+        <label className="field"><span>Age (e.g. 4 or 4+)</span>
+          <input inputMode="numeric" value={s.age} maxLength={3} placeholder="Age"
+            onChange={(e) => setS({ ...s, age: e.target.value.replace(/[^0-9+]/g, '').replace(/\+(?=.)/g, '') })} /></label>
         <label className="field"><span>Reg. number (optional)</span><input value={s.reg_no} onChange={ss('reg_no')} /></label>
 
         <div className="section-title">Parents</div>

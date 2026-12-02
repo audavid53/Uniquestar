@@ -6,7 +6,7 @@ Everything is behind the **☰ menu**; each screen has one main button.
 
 **Teachers** follow three steps for each class (the *My class* page shows progress):
 
-1. **Check children** (class teacher) - names, boy/girl, birthday, reg. no, parents' WhatsApp numbers.
+1. **Check children** (class teacher) - names, boy/girl, age, reg. no, parents' WhatsApp numbers.
 2. **Enter scores** - pick a subject, type CA 1 (/20), CA 2 (/20), Exam (/60). Totals and grades appear instantly and save by themselves. Subject teachers only see their subjects.
 3. **Results & comments** (class teacher) - class ranked by average with the class average; per child: comment, behaviour, days absent, **Download result** on the school's Word template. **Download whole class** gives a .zip. Any term can be chosen.
 

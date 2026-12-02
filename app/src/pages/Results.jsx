@@ -63,7 +63,7 @@ export default function Results({ ctx }) {
     const fields = {
       name: fullName(st).toUpperCase(), class: cls.print_label, term: TERM_WORD[term.name] || term.name.toUpperCase(),
       session: term.session, reg_no: st.reg_no || '', days_absent: fmt(sh.days_absent), school_days: term.school_days ?? '',
-      age: ageOn(st.date_of_birth, term.ends_on ? new Date(term.ends_on) : new Date()), sex: (st.sex || '').charAt(0),
+      age: st.age || ageOn(st.date_of_birth, term.ends_on ? new Date(term.ends_on) : new Date()), sex: (st.sex || '').charAt(0),
       total_score: fmt(sum.total), average: fmt(sum.average), class_average: fmt(calc.classAverage),
       overall_grade: cls.template_key === 'pre_nursery' && sum.grade ? `${sum.grade} - ${remarkOf(sum.grade)}` : sum.grade,
       comment: sh.comment || suggestComment(st.first_name, sum.average),

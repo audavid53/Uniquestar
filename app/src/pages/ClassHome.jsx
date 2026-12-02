@@ -29,7 +29,7 @@ export default function ClassHome({ ctx }) {
   if (!p) return <div className="loading">Loading…</div>;
   const first = profile?.full_name?.trim();
   const steps = [
-    full && { key: 'children', n: 1, title: 'Check your class', text: 'Make sure each child\'s name, boy/girl, birthday and parents\' numbers are right.', done: p.checked, of: p.kids, unit: 'children checked' },
+    full && { key: 'children', n: 1, title: 'Check your class', text: 'Make sure each child\'s name, boy/girl, age and parents\' numbers are right.', done: p.checked, of: p.kids, unit: 'children checked' },
     { key: 'scores', n: full ? 2 : 1, title: 'Enter scores', text: 'Type CA 1, CA 2 and Exam for each subject. Totals and grades work themselves out.', done: p.doneSubjects, of: subjects.length, unit: 'subjects complete' },
     full && { key: 'results', n: 3, title: 'Results & comments', text: 'See each child\'s result, write a comment and rate behaviour, then download.', done: p.commented, of: p.kids, unit: 'comments written' },
   ].filter(Boolean);
