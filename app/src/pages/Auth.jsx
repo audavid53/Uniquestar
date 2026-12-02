@@ -12,18 +12,18 @@ export default function AuthFlow() {
       <div>
         <div className="crest"><img src="./logo.png" alt="Unique Star International School crest" /></div>
         <h1>Unique Star</h1>
-        <p>CREATIVITY THROUGH KNOWLEDGE</p>
+        <p>International School<br />Creativity through knowledge</p>
       </div>
       <div className="stack">
-        <button className="btn btn-gold" onClick={() => setView('signin')}>Sign in</button>
-        <button className="btn btn-light" onClick={() => setView('signup')}>I'm new — create account</button>
+        <button className="btn btn-light" onClick={() => setView('signup')}>Sign Up</button>
+        <button className="btn btn-outline" onClick={() => setView('signin')}>Sign In</button>
       </div>
     </div>
   );
 }
 
 function Header({ title }) {
-  return (<><img className="form-logo" src="./logo.png" alt="" /><h2 className="form-title">{title}</h2></>);
+  return <h2 className="form-title">{title}</h2>;
 }
 
 function SignIn({ go }) {
@@ -47,17 +47,18 @@ function SignIn({ go }) {
 
   return (
     <form className="screen" onSubmit={submit}>
-      <Header title="Sign in" />
+      <Header title="Sign In" />
       <label className="field"><span>Email</span>
         <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
       <label className="field"><span>Password</span>
         <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+      <p className="note right">Forgot Password? <button type="button" className="link" onClick={reset}>Reset Password</button></p>
       {msg.error && <p className="error">{msg.error}</p>}
       {msg.ok && <p className="success">{msg.ok}</p>}
       <div className="grow" />
-      <button className="btn btn-primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-      <p className="note"><button type="button" className="link" onClick={reset}>Forgot password?</button></p>
-      <p className="note">New here? <button type="button" className="link" onClick={() => go('signup')}>Create account</button></p>
+      <button className="btn btn-primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign In'}</button>
+      <p className="note">Don't have an account? <button type="button" className="link" onClick={() => go('signup')}>Sign Up</button></p>
+      <div className="band" />
     </form>
   );
 }
@@ -83,15 +84,16 @@ function SignUp({ go, onSent }) {
 
   return (
     <form className="screen" onSubmit={submit}>
-      <Header title="Create account" />
-      <label className="field"><span>Your full name</span><input required value={f.name} onChange={set('name')} autoComplete="name" placeholder="e.g. Mrs. Grace Okafor" /></label>
-      <label className="field"><span>Phone (WhatsApp)</span><input required type="tel" value={f.phone} onChange={set('phone')} autoComplete="tel" placeholder="080…" /></label>
+      <Header title="Sign Up" />
+      <label className="field"><span>Name</span><input required value={f.name} onChange={set('name')} autoComplete="name" /></label>
+      <label className="field"><span>Mobile Number</span><input required type="tel" value={f.phone} onChange={set('phone')} autoComplete="tel" /></label>
       <label className="field"><span>Email</span><input required type="email" value={f.email} onChange={set('email')} autoComplete="email" /></label>
-      <label className="field"><span>Choose a password</span><input required type="password" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder="At least 8 characters" /></label>
+      <label className="field"><span>Password (at least 8 characters)</span><input required type="password" value={f.password} onChange={set('password')} autoComplete="new-password" /></label>
       {error && <p className="error">{error}</p>}
       <div className="grow" />
-      <button className="btn btn-primary" disabled={busy}>{busy ? 'Please wait…' : 'Create account'}</button>
-      <p className="note">Already have an account? <button type="button" className="link" onClick={() => go('signin')}>Sign in</button></p>
+      <button className="btn btn-primary" disabled={busy}>{busy ? 'Please wait…' : 'Continue'}</button>
+      <p className="note">Already have an account? <button type="button" className="link" onClick={() => go('signin')}>Sign In</button></p>
+      <div className="band" />
     </form>
   );
 }
@@ -128,8 +130,10 @@ function Verify({ go, email }) {
 
   return (
     <form className="screen" onSubmit={verify}>
-      <Header title="Check your email" />
-      <p className="note">We sent a message to <b>{email}</b>.<br />Tap the link in it, or type the code here.</p>
+      <button type="button" className="back" onClick={() => go('signup')} aria-label="Back">‹</button>
+      <div style={{ textAlign: 'center', fontSize: 64, marginTop: '4vh' }}>✉️</div>
+      <h2 className="form-title" style={{ margin: '14px 0 6px' }}>Email Verification</h2>
+      <p className="note">We have sent the verification code to your email<br /><b>{email}</b><br />Tap the link in it, or type the code here.</p>
       <div className="otp">
         {digits.map((d, i) => (
           <input key={i} ref={(el) => (refs.current[i] = el)} inputMode="numeric" maxLength={6} value={d}
@@ -140,9 +144,10 @@ function Verify({ go, email }) {
       {msg.error && <p className="error">{msg.error}</p>}
       {msg.ok && <p className="success">{msg.ok}</p>}
       <div className="grow" />
-      <button className="btn btn-primary">Continue</button>
-      <p className="note">No email? <button type="button" className="link" onClick={resend}>Send again</button></p>
-      <p className="note"><button type="button" className="link" onClick={() => go('signin')}>Back to sign in</button></p>
+      <button className="btn btn-primary">Verify</button>
+      <p className="note">Didn't receive code? <button type="button" className="link" onClick={resend}>Resend code</button></p>
+      <p className="note"><button type="button" className="link" onClick={() => go('signin')}>Back to Sign In</button></p>
+      <div className="band" />
     </form>
   );
 }
