@@ -88,6 +88,7 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
   const [f, setF] = useState(pickFamily(fam));
   const [familyId, setFamilyId] = useState(fam?.id || 'new');
   const [photo, setPhoto] = useState(null);
+  const [blue, setBlue] = useState(true);
   const [saving, setSaving] = useState(false);
   const fileRef = useRef(null);
   const box = useRef(null);
@@ -129,7 +130,7 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
         const { error } = await supabase.from('students').insert({ id, ...row, source_note: 'Added by teacher' });
         if (error) throw error;
       }
-      if (photo && box.current) await savePhoto(id, photo.bitmap, box.current, { keepOriginal: photo.fresh });
+      if (photo && box.current) await savePhoto(id, photo.bitmap, box.current, { keepOriginal: photo.fresh, blue });
       notify('Saved ✓');
       onSaved();
     } catch (e) {
@@ -154,7 +155,12 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
         <div className="sheet-head"><h3>{student ? (s.first_name || s.surname) : 'New child'}</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
 
         {photo
-          ? <PhotoCropper bitmap={photo.bitmap} onChange={(b) => (box.current = b)} />
+          ? <>
+            <PhotoCropper bitmap={photo.bitmap} blue={blue} onChange={(b) => (box.current = b)} />
+            <label className="check" style={{ maxWidth: 260, margin: '0 auto 8px' }}>
+              <input type="checkbox" checked={blue} onChange={(e) => setBlue(e.target.checked)} />Blue background
+            </label>
+          </>
           : <div className="avatar big" style={photoUrl ? { backgroundImage: `url(${photoUrl})` } : {}}>{!photoUrl && '📷'}</div>}
         <p className="note" style={{ marginTop: 0 }}>
           <button className="link" onClick={() => fileRef.current.click()}>{photoUrl || photo ? 'Change photo' : 'Add photo'}</button>

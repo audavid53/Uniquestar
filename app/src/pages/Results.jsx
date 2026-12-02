@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase, fullName, signedUrls } from '../supabase.js';
 import { TRAITS, TRAIT_RATINGS, ageOn, computeClass, gradeOf, ordinal, remarkOf } from '../lib/grading.js';
 import { buildResultDocx, saveBlob, zipFiles } from '../lib/docx.js';
+import TermPills from '../components/TermPills.jsx';
 
 const TERM_WORD = { '1st Term': 'FIRST TERM', '2nd Term': 'SECOND TERM', '3rd Term': 'THIRD TERM' };
 const n = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
@@ -21,7 +22,9 @@ export function suggestComment(first, average) {
 }
 
 export default function Results({ ctx }) {
-  const { cls, currentTerm: term, notify, profile } = ctx;
+  const { cls, terms, currentTerm, notify, profile } = ctx;
+  const [termId, setTermId] = useState(currentTerm.id);
+  const term = terms.find((t) => t.id === termId) || currentTerm;
   const [data, setData] = useState(null);
   const [open, setOpen] = useState(null);
   const [busy, setBusy] = useState('');
@@ -99,6 +102,7 @@ export default function Results({ ctx }) {
 
   return (
     <>
+      <TermPills terms={terms} value={term.id} onChange={(id) => { setData(null); setTermId(id); }} />
       <div className="summary">
         <div><b>{calc.classAverage ?? '—'}</b><span>class average</span></div>
         <div><b>{calc.ranked} of {data.students.length}</b><span>have marks</span></div>

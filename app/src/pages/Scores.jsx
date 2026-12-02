@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { supabase, fullName } from '../supabase.js';
 import { LIMITS, gradeOf, totalOf } from '../lib/grading.js';
+import TermPills from '../components/TermPills.jsx';
 
 const n = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
 const fmt = (v) => (v === null || v === undefined ? '' : String(Math.round(Number(v) * 100) / 100));
 const LABEL = { ca1: 'CA 1 (20)', ca2: 'CA 2 (20)', exam: 'Exam (60)' };
 
 export default function Scores({ ctx }) {
-  const { cls, full, subjectIds, subjects: allSubjects, currentTerm, notify, flashSaved, profile } = ctx;
+  const { cls, full, subjectIds, subjects: allSubjects, terms, notify, flashSaved, profile } = ctx;
+  const [termId, setTermId] = useState(ctx.currentTerm.id);
+  const currentTerm = terms.find((t) => t.id === termId) || ctx.currentTerm;
   const subjects = allSubjects.filter((s) => s.class_id === cls.id && (full || subjectIds?.includes(s.id)));
   const [subjectId, setSubjectId] = useState(() => subjects[0]?.id);
   const [students, setStudents] = useState(null);
@@ -50,6 +53,7 @@ export default function Scores({ ctx }) {
 
   return (
     <>
+      <TermPills terms={terms} value={currentTerm.id} onChange={setTermId} />
       <div className="pills">
         {subjects.map((s) => (
           <button key={s.id} className={`pill ${s.id === subjectId ? 'on' : ''}`} onClick={() => setSubjectId(s.id)}>{s.name}</button>

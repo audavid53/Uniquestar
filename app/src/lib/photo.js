@@ -27,7 +27,7 @@ export async function loadBitmap(blob) {
   return createImageBitmap(blob, { imageOrientation: 'from-image' });
 }
 
-export async function renderCrop(bitmap, box, type = 'image/jpeg', quality = 0.9) {
+export async function renderCrop(bitmap, box, { blue = false } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = OUT_W;
   canvas.height = OUT_H;
@@ -35,7 +35,11 @@ export async function renderCrop(bitmap, box, type = 'image/jpeg', quality = 0.9
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, OUT_W, OUT_H);
   ctx.drawImage(bitmap, box.x, box.y, box.w, box.h, 0, 0, OUT_W, OUT_H);
-  return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+  if (blue) {
+    const { makeBackgroundBlue } = await import('./background.js');
+    await makeBackgroundBlue(canvas);
+  }
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
 }
 
 /** Shrink a large original before storing it (longest side 1600px). */
