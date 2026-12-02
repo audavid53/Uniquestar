@@ -18,7 +18,7 @@ A teacher can teach any number of classes, as class teacher in some and subject 
 | --- | --- |
 | Financial administrator | **School fees** for every family: balances, payments, bills, WhatsApp reminders |
 | Digital administrator | **Photos** for every class: bulk upload, Drive import, re-frame; passport crop with blue background |
-| Head of Nursery / Primary / Secondary | **Subject lists** for the classes in their section |
+| Head of Nursery / Grade / Secondary | **Subject lists** for the classes in their section |
 | Administrator | Everything, plus approving teachers, staff duties and terms |
 
 The app can be added to a phone's home screen (web-app manifest with the school crest).
@@ -58,11 +58,11 @@ scripts/build_seed.py                    fees-ledger snapshot -> seed SQL (data 
 | --- | --- | --- |
 | Crèche, Pre-Nursery | `pre_nursery` | CA (CA1 + CA2), Exams, Comment (grade remark) |
 | Nursery 1, Nursery 2, Transition | `nursery` | CA1, CA2, Exams, Total, Grade, Position |
-| Primary 1–6 | `jss` layout* | same |
+| Grade 1–5 | `jss` layout* | same |
 | JSS 1–3 | `jss` | same |
 | SS 1–3 | `ss` | same |
 
-\*No primary template was supplied, so primary classes use the JSS layout with a standard primary subject list that teachers can edit. Only subjects with scores print on a child's sheet, so SS electives can stay in the list.
+\*No Grade template was supplied, so Grade classes use the JSS layout. Their subjects: Mathematics, English, Basic Science and Technology, Social Studies, Civic Education, Cultural and Creative Arts, PHE, CRS, Computer Studies, Pre-Vocational Studies, Nigerian History, Diction (heads of section can edit). Only subjects with scores print on a child's sheet, so SS electives can stay in the list.
 
 ## Running locally
 

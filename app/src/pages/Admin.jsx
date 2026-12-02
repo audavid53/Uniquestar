@@ -6,14 +6,14 @@ export const DUTIES = {
   finance: 'Financial administrator',
   digital: 'Digital administrator',
   head_nursery: 'Head of Nursery',
-  head_primary: 'Head of Primary',
+  head_primary: 'Head of Grade',
   head_secondary: 'Head of Secondary',
 };
 const DUTY_HELP = {
   finance: 'School fees for every family',
   digital: "Children's photos in every class",
   head_nursery: 'Subject lists for Crèche to Transition',
-  head_primary: 'Subject lists for Primary 1 to 6',
+  head_primary: 'Subject lists for Grade 1 to 5',
   head_secondary: 'Subject lists for JSS and SS',
 };
 
