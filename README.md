@@ -62,7 +62,7 @@ scripts/build_seed.py                    fees-ledger snapshot -> seed SQL (data 
 | JSS 1–3 | `jss` | same |
 | SS 1–3 | `ss` | same |
 
-\*No Grade template was supplied, so Grade classes use the JSS layout. Their subjects: Mathematics, English, Basic Science and Technology, Social Studies, Civic Education, Cultural and Creative Arts, PHE, CRS, Computer Studies, Pre-Vocational Studies, Nigerian History, Diction (heads of section can edit). Only subjects with scores print on a child's sheet, so SS electives can stay in the list.
+\*No Grade template was supplied, so Grade classes use the JSS layout. Their subjects: Mathematics, English, Basic Science and Technology, Social Studies, Cultural and Creative Arts, PHE, CRS, Computer Studies, Pre-Vocational Studies, Nigerian History, Diction (heads of section can edit). Only subjects with scores print on a child's sheet, so SS electives can stay in the list.
 
 ## Running locally
 
