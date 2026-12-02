@@ -147,7 +147,11 @@ function ChildResult({ ctx, st, data, calc, term, busy, onDownload, onClose, onS
     <div className="sheet-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="sheet" role="dialog" aria-label="Result">
         <div className="grabber" />
-        <div className="sheet-head"><h3>{fullName(st).toUpperCase()}</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
+        <div className="sheet-head sticky">
+          <h3>{fullName(st)}</h3>
+          <button className="btn btn-primary btn-save" onClick={done}>Done ✓</button>
+          <button className="x" onClick={onClose} aria-label="Close">✕</button>
+        </div>
         <div className="row" style={{ cursor: 'default' }}>
           <div className="avatar" style={url ? { backgroundImage: `url(${url})` } : {}}>{!url && (st.first_name || '?').charAt(0)}</div>
           <div className="main">
