@@ -28,7 +28,6 @@ export default function Results({ ctx }) {
   const [data, setData] = useState(null);
   const [open, setOpen] = useState(null);
   const [busy, setBusy] = useState('');
-  const [editSubjects, setEditSubjects] = useState(false);
 
   const load = useCallback(async () => {
     const [subs, studs] = await Promise.all([
@@ -102,7 +101,9 @@ export default function Results({ ctx }) {
 
   return (
     <>
+      <div className="stepbar"><b>Step 3 of 3</b> · Results &amp; comments</div>
       <TermPills terms={terms} value={term.id} onChange={(id) => { setData(null); setTermId(id); }} />
+      {calc && calc.ranked < data.students.length && <p className="hello">Some children still have no marks. <button className="link" onClick={() => ctx.go('scores')}>Go back to Enter scores</button></p>}
       <div className="summary">
         <div><b>{calc.classAverage ?? '—'}</b><span>class average</span></div>
         <div><b>{calc.ranked} of {data.students.length}</b><span>have marks</span></div>
@@ -122,14 +123,13 @@ export default function Results({ ctx }) {
           );
         })}
       </div>
-      <p className="note"><button className="link" onClick={() => setEditSubjects(true)}>Change the subject list</button></p>
+      <p className="hello">Tap a child to write their comment and behaviour.</p>
       {busy && <p className="note">{busy}</p>}
       <button className="btn btn-primary fab" disabled={!!busy} onClick={downloadAll}>⬇ Download whole class</button>
 
       {open && <ChildResult ctx={ctx} st={open} data={data} calc={calc} term={term} busy={busy}
         onDownload={() => downloadOne(open)} onClose={() => setOpen(null)}
         onSheet={(patch) => setData((d) => ({ ...d, sheets: { ...d.sheets, [open.id]: { ...(d.sheets[open.id] || {}), ...patch } } }))} />}
-      {editSubjects && <SubjectEditor ctx={ctx} subjects={data.subjects} onClose={() => { setEditSubjects(false); load(); ctx.reload(); }} />}
     </>
   );
 }
@@ -195,42 +195,6 @@ function ChildResult({ ctx, st, data, calc, term, busy, onDownload, onClose, onS
             <input value={sh.teacher_name ?? profile.full_name ?? ''} onChange={(e) => onSheet({ teacher_name: e.target.value })} onBlur={(e) => save({ teacher_name: e.target.value })} /></label>
         </div>
         <button className="btn btn-primary" disabled={!p.subjectsTaken || !!busy} onClick={onDownload}>{busy || '⬇ Download result'}</button>
-      </div>
-    </div>
-  );
-}
-
-function SubjectEditor({ ctx, subjects, onClose }) {
-  const { cls, notify } = ctx;
-  const [name, setName] = useState('');
-  async function add() {
-    if (!name.trim()) return;
-    const { error } = await supabase.from('subjects').insert({ class_id: cls.id, name: name.trim().toUpperCase(), sort_order: subjects.length + 1 });
-    if (error) return notify(error.message);
-    setName(''); onClose();
-  }
-  async function remove(s) {
-    if (!window.confirm(`Remove ${s.name}? Any marks for it will be deleted.`)) return;
-    const { error } = await supabase.from('subjects').delete().eq('id', s.id);
-    if (error) return notify(error.message);
-    onClose();
-  }
-  return (
-    <div className="sheet-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="sheet">
-        <div className="grabber" />
-        <div className="sheet-head"><h3>Subjects in {cls.name}</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
-        <div className="card" style={{ boxShadow: 'none', padding: 0 }}>
-          {subjects.map((s) => (
-            <div key={s.id} className="row" style={{ cursor: 'default', minHeight: 48 }}>
-              <div className="main"><div className="name" style={{ fontSize: 15 }}>{s.name}</div></div>
-              <button className="link danger" onClick={() => remove(s)}>Remove</button>
-            </div>
-          ))}
-        </div>
-        <label className="field" style={{ marginTop: 12 }}><span>Add a subject</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. FRENCH" /></label>
-        <button className="btn btn-primary" onClick={add}>Add subject</button>
-        <p className="note">Only subjects with marks are printed on a child's result.</p>
       </div>
     </div>
   );

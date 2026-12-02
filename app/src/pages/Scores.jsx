@@ -53,6 +53,7 @@ export default function Scores({ ctx }) {
 
   return (
     <>
+      {full && <div className="stepbar"><b>Step 2 of 3</b> · Enter scores</div>}
       <TermPills terms={terms} value={currentTerm.id} onChange={setTermId} />
       <div className="pills">
         {subjects.map((s) => (
@@ -90,6 +91,11 @@ export default function Scores({ ctx }) {
         })}
       </div>
       <p className="note">Marks save by themselves as you move to the next box.</p>
+      {(() => {
+        const i = subjects.findIndex((x) => x.id === subjectId);
+        if (i < subjects.length - 1) return <button className="btn btn-primary fab" onClick={() => { setSubjectId(subjects[i + 1].id); window.scrollTo(0, 0); }}>Next subject: {subjects[i + 1].name.toLowerCase()} →</button>;
+        return full ? <button className="btn btn-primary fab" onClick={() => ctx.go('results')}>Next: Results & comments →</button> : null;
+      })()}
     </>
   );
 }

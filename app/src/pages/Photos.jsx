@@ -1,20 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { supabase, fullName } from '../supabase.js';
+import PhotoCropper from '../components/PhotoCropper.jsx';
+import { supabase, fullName, signedUrls } from '../supabase.js';
 import { loadBitmap, nameKey, passportBox } from '../lib/photo.js';
 import { remakeFromOriginal, savePhoto } from '../lib/photoStore.js';
 import { warmUp } from '../lib/background.js';
 
 export default function Photos({ ctx }) {
-  const { cls, notify } = ctx;
+  const { classes, notify } = ctx;
+  const [classId, setClassId] = useState(ctx.cls?.id || classes[0]?.id);
+  const cls = classes.find((c) => c.id === classId);
   const [students, setStudents] = useState(null);
   const [busy, setBusy] = useState('');
   const [blue, setBlue] = useState(true);
   const fileRef = useRef(null);
   useEffect(() => { if (blue) warmUp(); }, [blue]);
 
-  const load = () => supabase.from('students').select('id, surname, first_name, other_names, photo_path, drive_file_id, drive_file_name')
-    .eq('class_id', cls.id).eq('active', true).then(({ data }) => setStudents(data || []));
-  useEffect(() => { load(); }, [cls.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const load = () => supabase.from('students').select('id, surname, first_name, other_names, photo_path, photo_original_path, drive_file_id, drive_file_name')
+    .eq('class_id', classId).eq('active', true).order('surname').then(({ data }) => setStudents(data || []));
+  useEffect(() => { setStudents(null); load(); }, [classId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function upload(files) {
     const index = new Map();
@@ -56,6 +59,9 @@ export default function Photos({ ctx }) {
 
   return (
     <>
+      <select className="select-big" value={classId} onChange={(e) => setClassId(e.target.value)} aria-label="Class">
+        {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select>
       <div className="summary"><div><b>{have} of {students.length}</b><span>children have a passport photo</span>
         <div className="progress"><i style={{ width: `${students.length ? (100 * have) / students.length : 0}%` }} /></div></div></div>
       <label className="check" style={{ background: '#fff' }}>
@@ -76,7 +82,68 @@ export default function Photos({ ctx }) {
         </div>
       )}
       {busy && <p className="note">{busy}</p>}
-      <p className="note">To fix one photo, open the child on the <button className="link" onClick={() => ctx.go('children')}>Children</button> page.</p>
+      <PhotoList students={students} onChanged={load} ctx={ctx} />
     </>
+  );
+}
+
+/** Every child in the class with their photo; tap to add, replace or re-frame one. */
+function PhotoList({ students, onChanged, ctx }) {
+  const [urls, setUrls] = useState({});
+  const [open, setOpen] = useState(null);
+  useEffect(() => { signedUrls(students.map((s) => s.photo_path)).then(setUrls); }, [students]);
+  return (
+    <>
+      <div className="section-title">Children</div>
+      <div className="card">
+        {students.map((s) => (
+          <div key={s.id} className="row" onClick={() => setOpen(s)}>
+            <div className="avatar" style={urls[s.photo_path] ? { backgroundImage: `url(${urls[s.photo_path]})` } : {}}>{!urls[s.photo_path] && '📷'}</div>
+            <div className="main"><div className="name">{fullName(s) || s.surname}</div><div className="sub">{s.photo_path ? 'Has photo' : 'No photo yet'}</div></div>
+            <span className="chev">›</span>
+          </div>
+        ))}
+      </div>
+      {open && <OnePhoto student={open} url={urls[open.photo_path]} ctx={ctx} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); onChanged(); }} />}
+    </>
+  );
+}
+
+function OnePhoto({ student, url, ctx, onClose, onSaved }) {
+  const [photo, setPhoto] = useState(null);
+  const [blue, setBlue] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const box = useRef(null);
+  const fileRef = useRef(null);
+  async function adjust() {
+    const { data, error } = await supabase.storage.from('photos').download(student.photo_original_path || `students/${student.id}/original.jpg`);
+    if (error) return ctx.notify('No original photo saved for this child. Choose a new photo.');
+    setPhoto({ bitmap: await loadBitmap(data), fresh: false });
+  }
+  async function save() {
+    if (!photo || !box.current) return onClose();
+    setBusy(true);
+    try { await savePhoto(student.id, photo.bitmap, box.current, { keepOriginal: photo.fresh, blue }); ctx.notify('Photo saved ✓'); onSaved(); }
+    catch (e) { ctx.notify(e.message); setBusy(false); }
+  }
+  return (
+    <div className="sheet-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="sheet">
+        <div className="grabber" />
+        <div className="sheet-head"><h3>{fullName(student) || student.surname}</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
+        {photo
+          ? <PhotoCropper bitmap={photo.bitmap} blue={blue} onChange={(b) => (box.current = b)} />
+          : <div className="avatar big" style={url ? { backgroundImage: `url(${url})` } : {}}>{!url && '📷'}</div>}
+        <label className="check" style={{ maxWidth: 260, margin: '0 auto 10px' }}>
+          <input type="checkbox" checked={blue} onChange={(e) => setBlue(e.target.checked)} />Blue background
+        </label>
+        <div className="two">
+          <button className="btn btn-soft" onClick={() => fileRef.current.click()}>{url ? 'New photo' : 'Choose photo'}</button>
+          <button className="btn btn-soft" disabled={!url} onClick={adjust}>Re-frame</button>
+        </div>
+        <input ref={fileRef} type="file" accept="image/*" hidden onChange={async (e) => { const f = e.target.files[0]; if (f) setPhoto({ bitmap: await loadBitmap(f), fresh: true }); }} />
+        <button className="btn btn-primary" style={{ marginTop: 14 }} disabled={!photo || busy} onClick={save}>{busy ? 'Saving…' : 'Save photo'}</button>
+      </div>
+    </div>
   );
 }

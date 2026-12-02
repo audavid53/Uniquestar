@@ -4,8 +4,8 @@ import { supabase, naira, fullName, waLink } from '../supabase.js';
 const RESUME_PCT = 60; // fee schedule: at least 60% paid before resuming classes
 
 export default function Fees({ ctx }) {
-  const { cls, isAdmin, currentTerm: term, notify } = ctx;
-  const [scope, setScope] = useState(isAdmin ? 'school' : 'class');
+  const { classes, currentTerm: term, notify } = ctx;
+  const [scope, setScope] = useState('school'); // 'school' or a class id
   const [rows, setRows] = useState(null);
   const [kids, setKids] = useState({});
   const [q, setQ] = useState('');
@@ -14,14 +14,14 @@ export default function Fees({ ctx }) {
 
   const load = useCallback(async () => {
     let sq = supabase.from('students').select('id, family_id, surname, first_name, other_names, classes(name)').eq('active', true);
-    if (scope === 'class') sq = sq.eq('class_id', cls.id);
+    if (scope !== 'school') sq = sq.eq('class_id', scope);
     const [st, fs] = await Promise.all([sq, supabase.from('fee_status').select('*').eq('term_id', term.id).order('surname')]);
     if (st.error || fs.error) return notify((st.error || fs.error).message);
     const byFam = {};
     for (const s of st.data) if (s.family_id) (byFam[s.family_id] ||= []).push(s);
     setKids(byFam);
-    setRows(scope === 'class' ? fs.data.filter((r) => byFam[r.family_id]) : fs.data);
-  }, [scope, cls.id, term.id, notify]);
+    setRows(scope !== 'school' ? fs.data.filter((r) => byFam[r.family_id]) : fs.data);
+  }, [scope, term.id, notify]);
   useEffect(() => { load(); }, [load]);
 
   const filters = {
@@ -41,12 +41,10 @@ export default function Fees({ ctx }) {
 
   return (
     <>
-      {isAdmin && (
-        <div className="pills">
-          <button className={`pill ${scope === 'school' ? 'on' : ''}`} onClick={() => setScope('school')}>Whole school</button>
-          <button className={`pill ${scope === 'class' ? 'on' : ''}`} onClick={() => setScope('class')}>{cls.name} only</button>
-        </div>
-      )}
+      <select className="select-big" value={scope} onChange={(e) => { setRows(null); setScope(e.target.value); }} aria-label="Class">
+        <option value="school">Whole school</option>
+        {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select>
       <div className="summary">
         <div><b>{naira(paid)}</b><span>paid of {naira(due)}</span>
           <div className="progress"><i style={{ width: `${due ? Math.min(100, (100 * paid) / due) : 0}%` }} /></div></div>
@@ -77,7 +75,8 @@ export default function Fees({ ctx }) {
 }
 
 function Family({ ctx, row, kids, onClose, onChanged }) {
-  const { isAdmin, notify, session, currentTerm: term } = ctx;
+  const { notify, session, currentTerm: term } = ctx;
+  const isAdmin = true; // only financial administrators reach this page
   const [payments, setPayments] = useState([]);
   const [family, setFamily] = useState(null);
   const [amount, setAmount] = useState('');

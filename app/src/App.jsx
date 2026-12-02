@@ -2,24 +2,34 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './supabase.js';
 import AuthFlow from './pages/Auth.jsx';
 import MyClasses from './pages/MyClasses.jsx';
+import ClassHome from './pages/ClassHome.jsx';
 import Children from './pages/Children.jsx';
 import Scores from './pages/Scores.jsx';
 import Results from './pages/Results.jsx';
 import Fees from './pages/Fees.jsx';
 import Photos from './pages/Photos.jsx';
+import Subjects from './pages/Subjects.jsx';
 import Admin from './pages/Admin.jsx';
+import { HEADS } from './roles.js';
 
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 
-const PAGES = {
-  children: { icon: '👧🏾', label: 'Children', full: true },
-  scores: { icon: '✏️', label: 'Enter scores' },
-  results: { icon: '📄', label: 'Results', full: true },
-  fees: { icon: '💳', label: 'School fees', full: true },
-  photos: { icon: '📷', label: 'Photos', full: true },
+// pages for the class the teacher is working on
+const CLASS_PAGES = {
+  home: { icon: '🏠', label: 'My class', full: false },
+  children: { icon: '👧🏾', label: '1. Check children', full: true },
+  scores: { icon: '✏️', label: '2. Enter scores', full: false },
+  results: { icon: '📄', label: '3. Results & comments', full: true },
+};
+// school-wide duties
+const SCHOOL_PAGES = {
+  fees: { icon: '💳', label: 'School fees', role: 'finance' },
+  photos: { icon: '📷', label: 'Photos', role: 'digital' },
+  subjects: { icon: '📚', label: 'Subject lists', role: 'head' },
+  admin: { icon: '⚙️', label: 'Admin', role: 'admin' },
 };
 
 export default function App() {
@@ -37,7 +47,7 @@ export default function App() {
 function Shell({ session }) {
   const [state, setState] = useState(null);
   const [menu, setMenu] = useState(false);
-  const [page, setPage] = useState(store.get('page') || 'children');
+  const [page, setPage] = useState(store.get('page') || 'home');
   const [classId, setClassId] = useState(store.get('classId'));
   const [toast, setToast] = useState('');
   const [saved, setSaved] = useState(false);
@@ -68,7 +78,9 @@ function Shell({ session }) {
   useEffect(() => { load(); }, [load]);
 
   const isAdmin = state?.profile?.role === 'admin';
-  // what this person teaches: [{ cls, full, subjectIds }]
+  const duties = state?.profile?.roles || [];
+  const has = (r) => isAdmin || (r === 'head' ? duties.some((d) => HEADS[d]) : duties.includes(r));
+
   const assignments = useMemo(() => {
     if (!state) return [];
     if (isAdmin) return state.classes.map((cls) => ({ cls, full: true, subjectIds: null }));
@@ -79,23 +91,26 @@ function Shell({ session }) {
   }, [state, isAdmin]);
 
   const current = assignments.find((a) => a.cls.id === classId) || assignments[0];
-  const allowed = current ? Object.keys(PAGES).filter((k) => current.full || !PAGES[k].full) : [];
-  const shownPage = page === 'admin' && isAdmin ? 'admin' : page === 'myclasses' ? 'myclasses' : allowed.includes(page) ? page : allowed[0];
+  const classPages = current ? Object.keys(CLASS_PAGES).filter((k) => current.full || !CLASS_PAGES[k].full) : [];
+  const schoolPages = state ? Object.keys(SCHOOL_PAGES).filter((k) => has(SCHOOL_PAGES[k].role)) : [];
+  const allowed = [...classPages, ...schoolPages, 'myclasses'];
+  const shownPage = allowed.includes(page) ? page : classPages[0] || schoolPages[0] || 'myclasses';
 
   useEffect(() => { if (current) store.set('classId', current.cls.id); }, [current]);
   useEffect(() => { store.set('page', page); }, [page]);
 
   if (!state) return <div className="loading">Loading…</div>;
-
   const term = state.terms.find((t) => t.is_current) || state.terms[0];
   const go = (p, cid) => { if (cid) setClassId(cid); setPage(p); setMenu(false); window.scrollTo(0, 0); };
 
-  if (!current && !isAdmin) {
+  const baseCtx = { session, profile: state.profile, isAdmin, duties, has, classes: state.classes, subjects: state.subjects, links: state.links, terms: state.terms, currentTerm: term, notify, flashSaved, reload: load, go };
+
+  if (!current && !schoolPages.length) {
     return (
       <div className="app">
-        <TopBar title="Welcome" sub="Unique Star International School" onMenu={null} />
+        <TopBar title="Welcome" sub="Unique Star International School" />
         <div className="page">
-          <MyClasses ctx={{ session, profile: state.profile, classes: state.classes, subjects: state.subjects, links: state.links, notify, reload: load }} waiting />
+          <MyClasses ctx={baseCtx} waiting />
           <button className="btn btn-soft" style={{ marginTop: 16 }} onClick={() => supabase.auth.signOut()}>Sign out</button>
         </div>
         {toast && <div className="toast" role="status">{toast}</div>}
@@ -103,23 +118,22 @@ function Shell({ session }) {
     );
   }
 
-  const ctx = {
-    session, profile: state.profile, isAdmin, cls: current.cls, full: current.full, subjectIds: current.subjectIds,
-    classes: state.classes, subjects: state.subjects, links: state.links, terms: state.terms, currentTerm: term,
-    notify, flashSaved, reload: load, go,
-  };
-  const titles = { ...Object.fromEntries(Object.entries(PAGES).map(([k, v]) => [k, v.label])), admin: 'Admin', myclasses: 'My classes' };
-  const subText = shownPage === 'admin' || shownPage === 'myclasses' ? `${term?.name || ''} ${term?.session || ''}` : `${current.cls.name} · ${term?.name || ''}`;
+  const ctx = { ...baseCtx, cls: current?.cls, full: current?.full, subjectIds: current?.subjectIds };
+  const isClassPage = !!CLASS_PAGES[shownPage];
+  const title = CLASS_PAGES[shownPage]?.label.replace(/^\d\. /, '') || SCHOOL_PAGES[shownPage]?.label || 'My classes';
+  const sub = isClassPage ? `${current.cls.name} · ${term?.name || ''}` : `${term?.name || ''} ${term?.session || ''}`;
 
   return (
     <div className="app">
-      <TopBar title={titles[shownPage]} sub={subText} onMenu={() => setMenu(true)} />
+      <TopBar title={title} sub={sub} onMenu={() => setMenu(true)} />
       <main className="page">
+        {shownPage === 'home' && <ClassHome key={current.cls.id} ctx={ctx} />}
         {shownPage === 'children' && <Children key={current.cls.id} ctx={ctx} />}
         {shownPage === 'scores' && <Scores key={current.cls.id} ctx={ctx} />}
         {shownPage === 'results' && <Results key={current.cls.id} ctx={ctx} />}
-        {shownPage === 'fees' && <Fees key={current.cls.id} ctx={ctx} />}
-        {shownPage === 'photos' && <Photos key={current.cls.id} ctx={ctx} />}
+        {shownPage === 'fees' && <Fees ctx={ctx} />}
+        {shownPage === 'photos' && <Photos ctx={ctx} />}
+        {shownPage === 'subjects' && <Subjects ctx={ctx} />}
         {shownPage === 'admin' && <Admin ctx={ctx} />}
         {shownPage === 'myclasses' && <MyClasses ctx={ctx} />}
       </main>
@@ -129,30 +143,41 @@ function Shell({ session }) {
         <div className="drawer-head">
           <img src="./logo.png" alt="" />
           <b>{state.profile?.full_name || session.user.email}</b>
-          <small>{isAdmin ? 'Administrator' : 'Teacher'}</small>
+          <small>{isAdmin ? 'Administrator' : 'Staff'}</small>
         </div>
-        <div className="drawer-sec">
-          <span>{current.cls.name}</span>
-          {allowed.map((k) => (
-            <button key={k} className={`drawer-item ${shownPage === k ? 'on' : ''}`} onClick={() => go(k)}>
-              <span className="i">{PAGES[k].icon}</span>{PAGES[k].label}
-            </button>
-          ))}
-        </div>
+        {current && (
+          <div className="drawer-sec">
+            <span>{current.cls.name}</span>
+            {classPages.map((k) => (
+              <button key={k} className={`drawer-item ${shownPage === k ? 'on' : ''}`} onClick={() => go(k)}>
+                <span className="i">{CLASS_PAGES[k].icon}</span>{CLASS_PAGES[k].label}
+              </button>
+            ))}
+          </div>
+        )}
         {assignments.length > 1 && (
           <div className="drawer-sec">
             <span>Switch class</span>
             {assignments.map((a) => (
-              <button key={a.cls.id} className={`drawer-item ${a.cls.id === current.cls.id ? 'on' : ''}`} onClick={() => go(a.full ? page : 'scores', a.cls.id)}>
+              <button key={a.cls.id} className={`drawer-item ${a.cls.id === current?.cls.id ? 'on' : ''}`} onClick={() => go('home', a.cls.id)}>
                 <span className="i">🏫</span>{a.cls.name}
                 {!isAdmin && <small>{a.full ? 'Class teacher' : `${a.subjectIds.length} subject${a.subjectIds.length === 1 ? '' : 's'}`}</small>}
               </button>
             ))}
           </div>
         )}
+        {schoolPages.length > 0 && (
+          <div className="drawer-sec">
+            <span>School</span>
+            {schoolPages.map((k) => (
+              <button key={k} className={`drawer-item ${shownPage === k ? 'on' : ''}`} onClick={() => go(k)}>
+                <span className="i">{SCHOOL_PAGES[k].icon}</span>{SCHOOL_PAGES[k].label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="drawer-sec">
           <span>Account</span>
-          {isAdmin && <button className={`drawer-item ${shownPage === 'admin' ? 'on' : ''}`} onClick={() => go('admin')}><span className="i">⚙️</span>Admin</button>}
           <button className={`drawer-item ${shownPage === 'myclasses' ? 'on' : ''}`} onClick={() => go('myclasses')}><span className="i">🗂️</span>My classes</button>
           <button className="drawer-item" onClick={() => supabase.auth.signOut()}><span className="i">🚪</span>Sign out</button>
         </div>

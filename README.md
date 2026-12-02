@@ -4,19 +4,24 @@ A mobile-first web app for Unique Star International School, backed by Supabase.
 
 Everything is behind the **☰ menu**; each screen has one main button.
 
-| Screen | Who | What it does |
-| --- | --- | --- |
-| **Children** | Class teacher | Check each child pre-filled from the fees ledger: names, boy/girl, birthday, reg. no, photo, parents' WhatsApp numbers. Gold dot = to check, green = done. |
-| **Enter scores** | Class & subject teachers | Pick a subject, type CA 1 (/20), CA 2 (/20), Exam (/60) for each child. Total and grade appear instantly; marks save by themselves. Subject teachers only see their subjects. |
-| **Results** | Class teacher | Class ranked by average with the class average; per child: behaviour ratings, comment (suggested automatically), days absent, **Download result** on the school's Word template. **Download whole class** gives a .zip. |
-| **School fees** | Class teacher, admin | Balances for the term, filters (Owing / Below 60% / Paid), one-tap WhatsApp reminder. Admins record payments and adjust bills. |
-| **Photos** | Class teacher | Add many photos at once (matched by file name) or bring in the Drive photos; all cropped to passport size. |
-| **My classes** | Everyone | Say which classes you teach: *class teacher* (everything) or *only some subjects*. The admin approves. |
-| **Admin** | Admin | Approve requests, staff roles, terms (current term, school days, last day), bring in all Drive photos. |
+**Teachers** follow three steps for each class (the *My class* page shows progress):
 
-A teacher can teach any number of classes, as class teacher in some and subject teacher in others; the menu lets them switch class.
+1. **Check children** (class teacher) - names, boy/girl, birthday, reg. no, parents' WhatsApp numbers.
+2. **Enter scores** - pick a subject, type CA 1 (/20), CA 2 (/20), Exam (/60). Totals and grades appear instantly and save by themselves. Subject teachers only see their subjects.
+3. **Results & comments** (class teacher) - class ranked by average with the class average; per child: comment, behaviour, days absent, **Download result** on the school's Word template. **Download whole class** gives a .zip. Any term can be chosen.
 
-The app can be added to a phone's home screen (it ships a web-app manifest with the school crest).
+A teacher can teach any number of classes, as class teacher in some and subject teacher in others (*My classes*); an admin approves each.
+
+**Staff duties** (given by an admin under Admin -> Staff):
+
+| Duty | Sees |
+| --- | --- |
+| Financial administrator | **School fees** for every family: balances, payments, bills, WhatsApp reminders |
+| Digital administrator | **Photos** for every class: bulk upload, Drive import, re-frame; passport crop with blue background |
+| Head of Nursery / Primary / Secondary | **Subject lists** for the classes in their section |
+| Administrator | Everything, plus approving teachers, staff duties and terms |
+
+The app can be added to a phone's home screen (web-app manifest with the school crest).
 
 ## Architecture
 
@@ -36,7 +41,7 @@ scripts/build_seed.py                    fees-ledger snapshot -> seed SQL (data 
 
 ### Security model
 * Teachers sign up, then add the classes they teach (whole class or chosen subjects) and wait for an admin to approve each one.
-* Row-level security: class teachers manage children, parents, photos, comments and fees for their classes; subject teachers can see the class list and write marks only for their subjects. Admins see everything.
+* Row-level security: class teachers manage children, parents and comments for their classes; subject teachers see the class list and write marks only for their subjects; fees are visible only to financial administrators, photos are managed by digital administrators, subject lists by heads of section. Admins see everything.
 * Children's photos live in a **private** storage bucket and are served with short-lived signed URLs.
 * The repository is public, so **no pupil or parent data is committed** — it lives only in Supabase.
 

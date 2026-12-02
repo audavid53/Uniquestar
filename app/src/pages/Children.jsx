@@ -33,6 +33,7 @@ export default function Children({ ctx }) {
 
   return (
     <>
+      <div className="stepbar"><b>Step 1 of 3</b> · Check your class</div>
       <div className="summary">
         <div>
           <b>{done} of {students.length}</b><span>children checked</span>
@@ -40,7 +41,7 @@ export default function Children({ ctx }) {
         </div>
       </div>
       {done < students.length && (
-        <p className="hello">Tap each child to check their name, sex, birthday, photo and parents' numbers, then press <b>Save</b>.</p>
+        <p className="hello">Tap each child to check their name, boy/girl, birthday and parents' numbers, then press <b>Save</b>.</p>
       )}
       <input className="search" type="search" placeholder="🔍  Search a child or parent" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="pills">
@@ -64,7 +65,8 @@ export default function Children({ ctx }) {
           </div>
         ))}
       </div>
-      <button className="btn btn-primary fab" onClick={() => setOpen({ new: true })}>+ Add a child</button>
+      <p className="note"><button className="link" onClick={() => setOpen({ new: true })}>+ Add a child who is missing</button></p>
+      <button className="btn btn-primary fab" onClick={() => ctx.go('scores')}>Next: Enter scores →</button>
       {open && (
         <ChildSheet ctx={ctx} student={open.new ? null : open} photoUrl={urls[open.photo_path]}
           families={[...new Map(students.filter((s) => s.family).map((s) => [s.family.id, s.family])).values()]}
@@ -162,10 +164,12 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
             </label>
           </>
           : <div className="avatar big" style={photoUrl ? { backgroundImage: `url(${photoUrl})` } : {}}>{!photoUrl && '📷'}</div>}
-        <p className="note" style={{ marginTop: 0 }}>
-          <button className="link" onClick={() => fileRef.current.click()}>{photoUrl || photo ? 'Change photo' : 'Add photo'}</button>
-          {student?.photo_original_path && !photo && <> · <button className="link" onClick={adjust}>Adjust</button></>}
-        </p>
+        {ctx.has('digital') && (
+          <p className="note" style={{ marginTop: 0 }}>
+            <button className="link" onClick={() => fileRef.current.click()}>{photoUrl || photo ? 'Change photo' : 'Add photo'}</button>
+            {student?.photo_original_path && !photo && <> · <button className="link" onClick={adjust}>Adjust</button></>}
+          </p>
+        )}
         <input ref={fileRef} type="file" accept="image/*" hidden
           onChange={async (e) => { const file = e.target.files[0]; if (file) setPhoto({ bitmap: await loadBitmap(file), fresh: true }); }} />
 
