@@ -184,3 +184,11 @@ input.caps { text-transform: uppercase; }
 /* save button pinned to the top of a pop-up page */
 .sheet-head.sticky { position: sticky; top: -8px; z-index: 3; background: #fff; margin: 0 -18px 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); }
 .btn-save { width: auto; padding: 9px 22px; font-size: 15px; }
+
+/* score saving status */
+.sync { font-size: 13px; font-weight: 600; line-height: 1.4; border-radius: 12px; padding: 10px 12px; margin: 0 0 12px; }
+.sync.ok { background: #e1f4ea; color: var(--ok); }
+.sync.warn { background: #fdf0da; color: #8a5a00; }
+.sync.bad { background: #fbe3e3; color: var(--bad); }
+.sync .link { margin-left: 6px; font-weight: 700; }
+.score-top .name .dot { display: inline-block; margin-right: 6px; vertical-align: middle; }

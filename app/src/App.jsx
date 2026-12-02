@@ -11,6 +11,7 @@ import Photos from './pages/Photos.jsx';
 import Subjects from './pages/Subjects.jsx';
 import Admin from './pages/Admin.jsx';
 import { HEADS } from './roles.js';
+import { flush, pendingCount, startScoreSync } from './lib/scoreQueue.js';
 
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -52,6 +53,8 @@ function Shell({ session }) {
   const [toast, setToast] = useState('');
   const [saved, setSaved] = useState(false);
   const timers = useRef({});
+  // Marks typed on this phone keep being sent from any page until the school has them.
+  useEffect(() => startScoreSync(session.user.id), [session.user.id]);
 
   const notify = useCallback((msg) => {
     setToast(msg);
@@ -111,7 +114,7 @@ function Shell({ session }) {
         <TopBar title="Welcome" sub="Unique Star International School" />
         <div className="page">
           <MyClasses ctx={baseCtx} waiting />
-          <button className="btn btn-soft" style={{ marginTop: 16 }} onClick={() => supabase.auth.signOut()}>Sign out</button>
+          <button className="btn btn-soft" style={{ marginTop: 16 }} onClick={signOut}>Sign out</button>
         </div>
         {toast && <div className="toast" role="status">{toast}</div>}
       </div>
@@ -179,7 +182,7 @@ function Shell({ session }) {
         <div className="drawer-sec">
           <span>Account</span>
           <button className={`drawer-item ${shownPage === 'myclasses' ? 'on' : ''}`} onClick={() => go('myclasses')}><span className="i">🗂️</span>My classes</button>
-          <button className="drawer-item" onClick={() => supabase.auth.signOut()}><span className="i">🚪</span>Sign out</button>
+          <button className="drawer-item" onClick={signOut}><span className="i">🚪</span>Sign out</button>
         </div>
       </nav>
 
@@ -187,6 +190,15 @@ function Shell({ session }) {
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );
+}
+
+async function signOut() {
+  if (pendingCount()) {
+    await flush();
+    const left = pendingCount();
+    if (left && !window.confirm(`${left} ${left === 1 ? "child's" : "children's"} marks have not reached the school yet (no connection). They stay on this phone and are sent next time you sign in here. Sign out anyway?`)) return;
+  }
+  supabase.auth.signOut();
 }
 
 function TopBar({ title, sub, onMenu }) {

@@ -1,20 +1,24 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { supabase, fullName } from '../supabase.js';
 import { LIMITS, gradeOf, totalOf } from '../lib/grading.js';
+import { invalidField, mergeBoxes, num as n, fmt, toRow } from '../lib/scoreDrafts.js';
+import { flush, pendingCount, pendingFor, queueScore, subscribe, syncStatus } from '../lib/scoreQueue.js';
 import TermPills from '../components/TermPills.jsx';
 
-const n = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
-const fmt = (v) => (v === null || v === undefined ? '' : String(Math.round(Number(v) * 100) / 100));
 const LABEL = { ca1: 'CA 1 (20)', ca2: 'CA 2 (20)', exam: 'Exam (60)' };
 
 export default function Scores({ ctx }) {
-  const { cls, full, subjectIds, subjects: allSubjects, terms, notify, flashSaved, profile } = ctx;
+  const { cls, full, subjectIds, subjects: allSubjects, terms, notify, profile } = ctx;
   const [termId, setTermId] = useState(ctx.currentTerm.id);
   const currentTerm = terms.find((t) => t.id === termId) || ctx.currentTerm;
   const subjects = allSubjects.filter((s) => s.class_id === cls.id && (full || subjectIds?.includes(s.id)));
   const [subjectId, setSubjectId] = useState(() => subjects[0]?.id);
   const [students, setStudents] = useState(null);
-  const [scores, setScores] = useState({});
+  const [scores, setScores] = useState(null); // null while this subject's marks load
+  const [offlineLoad, setOfflineLoad] = useState(false);
+  const status = useSyncExternalStore(subscribe, syncStatus);
+  const waiting = useSyncExternalStore(subscribe, pendingCount);
+  const waitingHere = useSyncExternalStore(subscribe, () => pendingFor(currentTerm.id, subjectId).map((r) => r.student_id).join(','));
 
   useEffect(() => {
     supabase.from('students').select('id, surname, first_name, other_names').eq('class_id', cls.id).eq('active', true)
@@ -25,31 +29,38 @@ export default function Scores({ ctx }) {
     if (!subjectId || !students?.length) return;
     const { data, error } = await supabase.from('scores').select('student_id, ca1, ca2, exam')
       .eq('term_id', currentTerm.id).eq('subject_id', subjectId).in('student_id', students.map((s) => s.id));
-    if (error) return notify(error.message);
-    setScores(Object.fromEntries(data.map((r) => [r.student_id, { ca1: fmt(r.ca1), ca2: fmt(r.ca2), exam: fmt(r.exam) }])));
-  }, [subjectId, students, currentTerm.id, notify]);
-  useEffect(() => { setScores({}); loadScores(); }, [loadScores]);
+    // Marks still on this phone go on top of the server's, so nothing typed is ever hidden.
+    setOfflineLoad(!!error);
+    setScores(mergeBoxes(error ? [] : data, pendingFor(currentTerm.id, subjectId)));
+  }, [subjectId, students, currentTerm.id]);
+  useEffect(() => { setScores(null); loadScores(); }, [loadScores]);
+  // Opened without a connection: fetch the school's copy again as soon as it's back.
+  useEffect(() => {
+    if (!offlineLoad) return undefined;
+    if (!status.offline && !status.sending) loadScores();
+    window.addEventListener('online', loadScores);
+    return () => window.removeEventListener('online', loadScores);
+  }, [offlineLoad, status, loadScores]);
 
-  const set = (sid, k, v) => setScores((p) => ({ ...p, [sid]: { ...p[sid], [k]: v.replace(/[^\d.]/g, '') } }));
-
-  async function save(sid) {
-    const sc = scores[sid] || {};
-    for (const k of ['ca1', 'ca2', 'exam']) {
-      const v = n(sc[k]);
-      if (v !== null && (Number.isNaN(v) || v > LIMITS[k])) return notify(`${LABEL[k]}: the highest mark is ${LIMITS[k]}.`);
-    }
-    const row = { student_id: sid, term_id: currentTerm.id, subject_id: subjectId, ca1: n(sc.ca1), ca2: n(sc.ca2), exam: n(sc.exam), updated_by: profile.id };
-    const empty = row.ca1 === null && row.ca2 === null && row.exam === null;
-    const { error } = empty
-      ? await supabase.from('scores').delete().match({ student_id: sid, term_id: currentTerm.id, subject_id: subjectId })
-      : await supabase.from('scores').upsert(row, { onConflict: 'student_id,term_id,subject_id' });
-    if (error) notify(error.message); else flashSaved();
+  function set(sid, k, raw) {
+    const boxes = { ...scores?.[sid], [k]: raw.replace(/[^\d.]/g, '') };
+    setScores((p) => ({ ...p, [sid]: boxes }));
+    if (invalidField(boxes)) return; // shown in red; kept out of the queue until it's fixed
+    const ok = queueScore(toRow(boxes, { studentId: sid, termId: currentTerm.id, subjectId, userId: profile.id }));
+    if (!ok) notify('This phone is out of storage space, so marks are only sent while online.');
+  }
+  function leave(sid) {
+    const bad = invalidField(scores?.[sid]);
+    if (bad) notify(`${LABEL[bad]}: the highest mark is ${LIMITS[bad]}.`);
+    flush();
   }
 
   if (!subjects.length) return <div className="empty">No subjects set for {cls.name} yet.</div>;
   if (!students) return <div className="loading">Loading…</div>;
   if (!students.length) return <div className="empty">No children in {cls.name} yet.</div>;
-  const done = students.filter((s) => totalOf(scores[s.id]) !== null && n(scores[s.id]?.exam) !== null).length;
+  const marks = scores || {};
+  const unsent = new Set(waitingHere ? waitingHere.split(',') : []);
+  const done = students.filter((s) => totalOf(marks[s.id]) !== null && n(marks[s.id]?.exam) !== null).length;
 
   return (
     <>
@@ -64,15 +75,17 @@ export default function Scores({ ctx }) {
         <b>{done} of {students.length}</b><span>children have exam marks in this subject</span>
         <div className="progress"><i style={{ width: `${(100 * done) / students.length}%` }} /></div>
       </div></div>
+      <SaveStatus waiting={waiting} status={status} offlineLoad={offlineLoad} onRetry={() => { flush(); loadScores(); }} />
+      {!scores ? <div className="loading">Loading marks…</div> : (
       <div className="card">
         {students.map((st) => {
-          const sc = scores[st.id] || {};
+          const sc = marks[st.id] || {};
           const total = totalOf(sc);
           const g = gradeOf(total);
           return (
             <div key={st.id} className="score-card">
               <div className="score-top">
-                <span className="name">{fullName(st) || st.surname}</span>
+                <span className="name">{unsent.has(st.id) && <span className="dot warn" title="Not sent yet" />}{fullName(st) || st.surname}</span>
                 {total !== null && <span className="result">{fmt(total)}<span className={`g g-${g}`}>{g}</span></span>}
               </div>
               <div className="boxes">
@@ -81,7 +94,7 @@ export default function Scores({ ctx }) {
                   return (
                     <label key={k}><span>{LABEL[k]}</span>
                       <input inputMode="decimal" enterKeyHint="next" value={sc[k] ?? ''} className={v !== null && v > LIMITS[k] ? 'bad' : ''}
-                        onChange={(e) => set(st.id, k, e.target.value)} onBlur={() => save(st.id)} aria-label={`${LABEL[k]} for ${st.first_name || st.surname}`} />
+                        onChange={(e) => set(st.id, k, e.target.value)} onBlur={() => leave(st.id)} aria-label={`${LABEL[k]} for ${st.first_name || st.surname}`} />
                     </label>
                   );
                 })}
@@ -90,12 +103,33 @@ export default function Scores({ ctx }) {
           );
         })}
       </div>
-      <p className="note">Marks save by themselves as you move to the next box.</p>
+      )}
+      <p className="note">Marks are kept on this phone as you type and sent to the school by themselves, even after a lost connection.</p>
       {(() => {
         const i = subjects.findIndex((x) => x.id === subjectId);
         if (i < subjects.length - 1) return <button className="btn btn-primary fab" onClick={() => { setSubjectId(subjects[i + 1].id); window.scrollTo(0, 0); }}>Next subject: {subjects[i + 1].name.toLowerCase()} →</button>;
         return full ? <button className="btn btn-primary fab" onClick={() => ctx.go('results')}>Next: Results & comments →</button> : null;
       })()}
     </>
+  );
+}
+
+function SaveStatus({ waiting, status, offlineLoad, onRetry }) {
+  if (status.problem) return <div className="sync bad">{status.problem}</div>;
+  if (offlineLoad) {
+    return (
+      <div className="sync warn">
+        No connection: showing the marks kept on this phone. Marks already at the school will appear when you're back online.
+        <button className="link" onClick={onRetry}>Try again</button>
+      </div>
+    );
+  }
+  if (!waiting) return <div className="sync ok">✓ All marks are saved at the school</div>;
+  if (status.sending) return <div className="sync warn">Sending {waiting} {waiting === 1 ? 'child' : 'children'}’s marks…</div>;
+  return (
+    <div className="sync warn">
+      {waiting} {waiting === 1 ? 'child' : 'children'}’s marks are kept safely on this phone and will be sent when the connection is back.
+      {status.offline && <button className="link" onClick={onRetry}>Send now</button>}
+    </div>
   );
 }
