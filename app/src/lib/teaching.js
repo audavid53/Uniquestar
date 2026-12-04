@@ -2,6 +2,17 @@
 // Pure helpers shared by the teacher's request screen and the admin tools (unit-tested).
 
 export const lineKey = (classId, subjectId) => `${classId}|${subjectId || ''}`;
+
+/**
+ * JSS and SS have a form teacher instead of a class teacher: they cross-check the class list,
+ * parents and scores, write the comments and print the result sheets, and usually also teach
+ * some subjects, so in secondary the form-teacher line sits alongside subject lines.
+ */
+export const isSecondary = (cls) => cls?.section === 'jss' || cls?.section === 'ss';
+export const leadTitle = (cls) => (isSecondary(cls) ? 'Form teacher' : 'Class teacher');
+export const leadDuty = (cls) => (isSecondary(cls)
+  ? 'Cross-checks the class list, parents and every subject\'s scores, writes the comments and prints the result sheets'
+  : 'Children, parents, photos, every subject\'s scores and the result sheets');
 export const keyOf = (row) => lineKey(row.class_id, row.subject_id);
 export const parseKey = (key) => {
   const [class_id, subject_id] = key.split('|');
@@ -35,7 +46,10 @@ export function groupByClass(rows, classes, subjects) {
     const cls = classes.find((c) => c.id === r.class_id);
     if (!cls) continue;
     if (!groups.has(cls.id)) groups.set(cls.id, { cls, lines: [] });
-    groups.get(cls.id).lines.push({ ...r, label: r.subject_id ? name(r.subject_id) : 'Class teacher (all subjects)' });
+    groups.get(cls.id).lines.push({
+      ...r,
+      label: r.subject_id ? name(r.subject_id) : isSecondary(cls) ? 'Form teacher (class list, scores and comments)' : 'Class teacher (all subjects)',
+    });
   }
   for (const g of groups.values()) g.lines.sort((a, b) => (a.subject_id ? 1 : 0) - (b.subject_id ? 1 : 0) || order(a.subject_id) - order(b.subject_id));
   return [...groups.values()].sort((a, b) => a.cls.sort_order - b.cls.sort_order);
@@ -47,7 +61,7 @@ export function summary(rows, classes, subjects) {
   const bySubject = new Map();
   for (const g of groupByClass(rows, classes, subjects)) {
     for (const l of g.lines) {
-      if (!l.subject_id) parts.push(`${g.cls.name} class teacher`);
+      if (!l.subject_id) parts.push(`${g.cls.name} ${leadTitle(g.cls).toLowerCase()}`);
       else {
         const k = l.label;
         bySubject.set(k, [...(bySubject.get(k) || []), g.cls.name]);
@@ -58,10 +72,14 @@ export function summary(rows, classes, subjects) {
   return parts.join(' · ');
 }
 
-/** Choosing class teacher covers every subject, so subject ticks in that class are dropped. */
-export function normalise(keys) {
+/**
+ * Choosing class teacher covers every subject, so subject ticks in that class are dropped.
+ * A secondary form teacher keeps their subject ticks: they show who teaches what.
+ */
+export function normalise(keys, classes = []) {
   const out = new Set(keys);
-  const full = new Set([...out].map(parseKey).filter((l) => !l.subject_id).map((l) => l.class_id));
+  const secondary = new Set(classes.filter(isSecondary).map((c) => c.id));
+  const full = new Set([...out].map(parseKey).filter((l) => !l.subject_id && !secondary.has(l.class_id)).map((l) => l.class_id));
   for (const k of out) {
     const l = parseKey(k);
     if (l.subject_id && full.has(l.class_id)) out.delete(k);

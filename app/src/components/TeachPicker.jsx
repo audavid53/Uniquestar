@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { lineKey } from '../lib/teaching.js';
+import { isSecondary, leadDuty, leadTitle, lineKey } from '../lib/teaching.js';
 
 /**
  * Pick any number of classes, and in each either "class teacher" or some subjects.
+ * In JSS/SS the lead is the form teacher, who can also tick the subjects they teach.
  * value: Set of line keys; onChange(nextSet). fixed: keys already held (shown ticked, can't be unticked here).
  */
 export default function TeachPicker({ classes, subjects, value, onChange, fixed = new Set() }) {
@@ -26,23 +27,28 @@ export default function TeachPicker({ classes, subjects, value, onChange, fixed 
         const classSubjects = subjects.filter((s) => s.class_id === c.id);
         const fullKey = lineKey(c.id, null);
         const full = has(fullKey);
-        const picked = full ? classSubjects.length : classSubjects.filter((s) => has(lineKey(c.id, s.id))).length;
+        const form = isSecondary(c);
+        const mine = classSubjects.filter((s) => has(lineKey(c.id, s.id))).length;
+        const picked = full && !form ? classSubjects.length : mine;
+        const tag = full ? (form && mine ? `Form teacher + ${mine} subject${mine === 1 ? '' : 's'}` : leadTitle(c))
+          : picked ? `${picked} subject${picked === 1 ? '' : 's'}` : 'Choose';
+        const showSubjects = !full || form;
         const isOpen = open.has(c.id);
         return (
-          <div key={c.id} className={`pick-class ${picked ? 'on' : ''}`}>
+          <div key={c.id} className={`pick-class ${picked || full ? 'on' : ''}`}>
             <button type="button" className="pick-head" onClick={() => toggleOpen(c.id)} aria-expanded={isOpen}>
               <b>{c.name}</b>
-              <span className="tag">{full ? 'Class teacher' : picked ? `${picked} subject${picked === 1 ? '' : 's'}` : 'Choose'}</span>
+              <span className="tag">{tag}</span>
               <span className="chev">{isOpen ? '⌃' : '⌄'}</span>
             </button>
             {isOpen && (
               <div className="pick-body">
                 <label className="check strong">
                   <input type="checkbox" checked={full} disabled={fixed.has(fullKey)} onChange={(e) => toggle(fullKey, e.target.checked)} />
-                  <span>I'm the class teacher<br /><small>Children, parents, photos, every subject's scores and the result sheets</small></span>
+                  <span>I'm the {leadTitle(c).toLowerCase()}<br /><small>{leadDuty(c)}</small></span>
                 </label>
-                {!full && classSubjects.length > 0 && <div className="pick-or">or only these subjects</div>}
-                {!full && classSubjects.map((s) => {
+                {showSubjects && classSubjects.length > 0 && <div className="pick-or">{form ? (full ? 'and the subjects I teach here' : 'and / or the subjects I teach here') : 'or only these subjects'}</div>}
+                {showSubjects && classSubjects.map((s) => {
                   const k = lineKey(c.id, s.id);
                   return (
                     <label key={s.id} className="check">
@@ -51,7 +57,7 @@ export default function TeachPicker({ classes, subjects, value, onChange, fixed 
                     </label>
                   );
                 })}
-                {!full && !classSubjects.length && <p className="note" style={{ textAlign: 'left' }}>No subjects listed for {c.name} yet.</p>}
+                {showSubjects && !classSubjects.length && <p className="note" style={{ textAlign: 'left' }}>No subjects listed for {c.name} yet.</p>}
               </div>
             )}
           </div>

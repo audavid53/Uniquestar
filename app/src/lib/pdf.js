@@ -1,6 +1,7 @@
 // PDFs on the school letterhead (pdfmake, loaded only when a PDF is made).
 import { parseLetter } from './letter.js';
 import { longDate, naira } from './messages.js';
+import { tcClosing, tcRows, tcStatement } from './docTemplates.js';
 
 const NAVY = '#24457a';
 const LIGHT = '#bdd7ee';
@@ -40,17 +41,23 @@ export async function blobToBase64(blob) {
   return String(await blobToDataUrl(blob)).replace(/^data:[^,]+,/, '');
 }
 
-export async function makePdf(content, { title = 'Unique Star International School', head = 'letterhead.png', watermark = false, margins = MARGINS, fontSize = 10.5 } = {}) {
-  const [pm, image, mark] = await Promise.all([pdfMake(), publicImage(head), watermark ? publicImage('watermark.jpg') : null]);
+/**
+ * @param head      picture at the top of every page (null for none)
+ * @param watermark the faded crest in the middle of every page, as on the result sheets
+ * @param frame     extra background drawing (pdfmake canvas items)
+ */
+export async function makePdf(content, { title = 'Unique Star International School', head = 'letterhead.png', watermark = false, frame = null, footer = null, margins = MARGINS, fontSize = 10.5 } = {}) {
+  const [pm, image, mark] = await Promise.all([pdfMake(), head ? publicImage(head) : null, watermark ? publicImage('watermark.jpg') : null]);
   const dd = {
     pageSize: 'A4',
     pageMargins: margins,
     info: { title, author: 'Unique Star International School' },
     background: () => [
-      { image, width: A4_W, height: HEAD_H, absolutePosition: { x: 0, y: 0 } },
+      image && { image, width: A4_W, height: HEAD_H, absolutePosition: { x: 0, y: 0 } },
       mark && { image: mark, width: 330, absolutePosition: { x: (A4_W - 330) / 2, y: 330 } },
+      frame && { canvas: frame },
     ].filter(Boolean),
-    footer: (page, pages) => (pages > 1 ? { text: `Page ${page} of ${pages}`, alignment: 'center', fontSize: 8, color: '#888', margin: [0, 20, 0, 0] } : null),
+    footer: footer || ((page, pages) => (pages > 1 ? { text: `Page ${page} of ${pages}`, alignment: 'center', fontSize: 8, color: '#888', margin: [0, 20, 0, 0] } : null)),
     defaultStyle: { font: 'Roboto', fontSize, lineHeight: 1.25, color: '#1d2433' },
     styles: {
       title: { fontSize: 19, color: NAVY, margin: [0, 0, 0, 2] },
@@ -245,4 +252,107 @@ export async function resultSheetsPdf(sheets, { grades, traits, title = 'Result 
   const g = grades.map((x, i) => ({ ...x, range: i ? `${x.min}-${grades[i - 1].min - 1}` : `${x.min}-100` }));
   const content = sheets.flatMap((s, i) => resultSheet({ ...s, grades: g, traits }, i === 0));
   return makePdf(content, { title, head: 'letterhead-result.png', watermark: true, margins: [28, 140, 28, 20], fontSize: 9 });
+}
+
+// ------------------------------------------------------------------ transfer certificate
+const GOLD = '#c8962e';
+const A4_H = 841.89;
+const diamond = (x, y, r, color = GOLD) => ({ type: 'polyline', closePath: true, color, lineColor: color, points: [{ x, y: y - r }, { x: x + r, y }, { x, y: y + r }, { x: x - r, y }] });
+
+/** A formal frame: navy outer rule, gold inner rule, gold diamonds at the corners. */
+function certificateFrame() {
+  const o = 22, i = 28;
+  return [
+    { type: 'rect', x: o, y: o, w: A4_W - 2 * o, h: A4_H - 2 * o, lineWidth: 2.2, lineColor: NAVY },
+    { type: 'rect', x: i, y: i, w: A4_W - 2 * i, h: A4_H - 2 * i, lineWidth: 0.7, lineColor: GOLD },
+    ...[[i, i], [A4_W - i, i], [i, A4_H - i], [A4_W - i, A4_H - i]].map(([x, y]) => diamond(x, y, 5)),
+  ];
+}
+
+/**
+ * Transfer certificate.
+ * @param d     the form (see tcDefaults)
+ * @param photo passport photo as a data URL, or null
+ */
+export async function transferCertificatePdf(d, { photo = null } = {}) {
+  const W = A4_W - 2 * 60; // content width
+  const crest = await publicImage('icon-512.png');
+  const rule = (y, color, w) => ({ type: 'line', x1: 0, y1: y, x2: W, y2: y, lineWidth: w, lineColor: color });
+  const statement = { text: tcStatement(d).map((r) => (r.bold ? { text: r.text, bold: true, color: NAVY } : r.text)), fontSize: 10.5, lineHeight: 1.42 };
+  const photoBox = photo
+    ? { width: 78, table: { body: [[{ image: photo, width: 72, height: 90 }]] }, layout: { hLineColor: () => GOLD, vLineColor: () => GOLD, hLineWidth: () => 0.8, vLineWidth: () => 0.8, paddingLeft: () => 2, paddingRight: () => 2, paddingTop: () => 2, paddingBottom: () => 2 } }
+    : null;
+  const rows = tcRows(d);
+  const sig = (name, role) => ({
+    stack: [
+      { text: name || ' ', bold: true, fontSize: 9.5, alignment: 'center', margin: [0, 0, 0, 2] },
+      { canvas: [{ type: 'line', x1: 8, y1: 0, x2: 142, y2: 0, lineWidth: 0.7, lineColor: '#5b6578' }] },
+      { text: role, fontSize: 8.5, color: '#5b6578', alignment: 'center', margin: [0, 3, 0, 0] },
+    ],
+    width: 150,
+  });
+  const content = [
+    { image: crest, width: 52, alignment: 'center', margin: [0, 0, 0, 3] },
+    { text: 'UNIQUE STAR INTERNATIONAL SCHOOL', bold: true, fontSize: 17.5, color: NAVY, alignment: 'center', characterSpacing: 0.6 },
+    { text: 'Elijiji Estate, Off East/West Road, Near Orian Hotel, Rumuodara, Port Harcourt', fontSize: 8.5, color: '#4a5468', alignment: 'center', margin: [0, 2, 0, 0] },
+    { text: 'www.uniquestarschools.com', fontSize: 8.5, color: '#4a5468', alignment: 'center' },
+    { text: 'Creativity through Knowledge', italics: true, fontSize: 8.5, color: GOLD, alignment: 'center', margin: [0, 2, 0, 6] },
+    { canvas: [rule(0, NAVY, 1.2), rule(3, GOLD, 0.6)], margin: [0, 0, 0, 12] },
+    { text: 'TRANSFER CERTIFICATE', bold: true, fontSize: 19, color: NAVY, alignment: 'center', characterSpacing: 3.5 },
+    {
+      canvas: [
+        { type: 'line', x1: W / 2 - 70, y1: 5, x2: W / 2 - 10, y2: 5, lineWidth: 0.8, lineColor: GOLD },
+        diamond(W / 2, 5, 3.5),
+        { type: 'line', x1: W / 2 + 10, y1: 5, x2: W / 2 + 70, y2: 5, lineWidth: 0.8, lineColor: GOLD },
+      ],
+      margin: [0, 2, 0, 8],
+    },
+    {
+      columns: [
+        { text: [{ text: 'Certificate No.  ', color: '#6b7486' }, { text: d.serial || '', bold: true }], fontSize: 9.5 },
+        { text: [{ text: 'Date of issue:  ', color: '#6b7486' }, { text: d.issue_date ? longDate(d.issue_date).replace(/^\w+, /, '') : '', bold: true }], fontSize: 9.5, alignment: 'right' },
+      ],
+      margin: [0, 0, 0, 10],
+    },
+    photoBox ? { columns: [statement, photoBox], columnGap: 16 } : statement,
+    {
+      table: {
+        widths: [150, '*'],
+        body: rows.map((r) => [
+          { text: r.label.toUpperCase(), fontSize: 7.5, color: '#5b6578', characterSpacing: 0.6, margin: [0, 2, 0, 0] },
+          { stack: [{ text: r.value, bold: true, fontSize: 10 }, r.words ? { text: r.words, italics: true, fontSize: 8.5, color: '#4a5468' } : null].filter(Boolean) },
+        ]),
+      },
+      layout: {
+        hLineWidth: (i, node) => (i === 0 || i === node.table.body.length ? 1 : 0.5),
+        hLineColor: (i, node) => (i === 0 || i === node.table.body.length ? NAVY : '#d5dae4'),
+        vLineWidth: () => 0,
+        paddingTop: () => 3.4, paddingBottom: () => 3.4, paddingLeft: () => 2, paddingRight: () => 2,
+      },
+      margin: [0, 10, 0, 9],
+    },
+    { text: tcClosing(d), italics: true, fontSize: 10.5, alignment: 'center', color: '#2d3648' },
+    {
+      columns: [
+        sig('', d.teacher_title || 'Class Teacher'),
+        {
+          width: '*',
+          stack: [
+            { canvas: [{ type: 'ellipse', x: (W - 300) / 2, y: 30, r1: 32, r2: 32, lineWidth: 0.7, lineColor: '#b6bdca', dash: { length: 3, space: 2 } }], margin: [0, -18, 0, 0] },
+            { text: 'SCHOOL\nSTAMP', fontSize: 6.5, color: '#b6bdca', alignment: 'center', characterSpacing: 1, margin: [0, -38, 0, 0] },
+          ],
+        },
+        sig(d.signed_by, d.signed_title || 'Proprietress'),
+      ],
+      margin: [0, 26, 0, 0],
+    },
+  ];
+  return makePdf(content, {
+    title: 'Transfer certificate',
+    head: null,
+    watermark: true,
+    frame: certificateFrame(),
+    margins: [60, 42, 60, 54],
+    footer: () => ({ text: 'Not valid without the school stamp and an authorised signature. Any alteration renders this certificate invalid.', italics: true, fontSize: 7, color: '#8a93a3', alignment: 'center', margin: [0, 16, 0, 0] }),
+  });
 }

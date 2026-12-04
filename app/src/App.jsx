@@ -15,7 +15,7 @@ import Subjects from './pages/Subjects.jsx';
 import Admin from './pages/Admin.jsx';
 import { HEADS } from './roles.js';
 import { flush, pendingCount, startScoreSync } from './lib/scoreQueue.js';
-import { assignmentsFrom } from './lib/teaching.js';
+import { assignmentsFrom, leadTitle } from './lib/teaching.js';
 import { classProgress, pageForClass } from './lib/classProgress.js';
 
 const store = {
@@ -243,7 +243,7 @@ function ClassDock({ assignments, current, progress, onPick }) {
               <li key={a.cls.id} role="option" aria-selected={on}>
                 <button className={on ? 'on' : ''} onClick={() => { setOpen(false); if (!on) onPick(a); }}>
                   <b>{a.cls.name}</b>
-                  <small>{a.full ? 'Class teacher' : 'Subject teacher'}</small>
+                  <small>{a.full ? leadTitle(a.cls) : 'Subject teacher'}</small>
                   <span className={`tag ${q?.done ? 'ok' : q ? 'warn' : ''}`}>{q ? `${q.done ? '✓ ' : ''}${q.label}` : '…'}</span>
                 </button>
               </li>

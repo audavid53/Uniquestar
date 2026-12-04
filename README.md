@@ -11,6 +11,7 @@ Everything is behind the **☰ menu**; each screen has one main button.
 3. **Results & comments** (class teacher) - class ranked by average with the class average; per child: comment, behaviour, days absent, **Download PDF** of the result sheet on the school letterhead (a Word copy is still offered). **Download whole class** gives one PDF, a page per child. Any term can be chosen.
 
 A teacher can teach any number of classes, as class teacher in some and subject teacher in others (*My classes*); an admin approves each.
+In **JSS and SS** the class lead is the **form teacher**: they cross-check the class list, parents and every subject's scores, write the comments and print the result sheets, and tick the subjects they teach as well (subject teachers enter their own scores).
 
 **Staff duties** (given by an admin under Admin -> Staff):
 
@@ -49,7 +50,12 @@ A growing library of message types (fees packet, fees breakdown, payment confirm
 
 ## Letters & documents
 
-Write a letter (or have Gemini draft it), see it on the letterhead as you type, then **download the PDF for printing** or **send it on WhatsApp** to a family, the proprietress or any number. *School PDFs* holds files to attach to messages (newsletter, fee schedules…).
+**＋ New document** starts from a template; each one previews as you type, downloads as a PDF for printing, or goes on WhatsApp to a family, the proprietress or any number.
+
+* **Letter** — free text on the letterhead (or drafted by Gemini).
+* **Transfer certificate** — pick the child: name, sex, date of birth (also written in words), parents, reg. no., class, next class and the fees position fill in; add admission date, reason for leaving, conduct and remarks. Numbered TC/<year>/<nnn> (never reused), framed, with the crest watermark of the result sheets, the passport photo, and signature lines for the class/form teacher and the proprietress plus a place for the school stamp.
+
+New templates go in `app/src/lib/docTemplates.js`. *School PDFs* holds files to attach to messages (newsletter, fee schedules…).
 
 ## Architecture
 
