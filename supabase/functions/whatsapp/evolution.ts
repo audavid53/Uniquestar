@@ -1,9 +1,33 @@
 // Evolution API (WhatsApp) client for the "uniquestar" instance.
 // Secrets: EVOLUTION_API_URL, EVOLUTION_API_KEY, EVOLUTION_INSTANCE.
 
-const base = () => (Deno.env.get("EVOLUTION_API_URL") ?? "").trim().replace(/\/+$/, "");
-const key = () => (Deno.env.get("EVOLUTION_API_KEY") ?? "").trim();
-export const instance = () => (Deno.env.get("EVOLUTION_INSTANCE") ?? "uniquestar").trim();
+/**
+ * A secret's value, forgiving how it was pasted: a whole .env line ("NAME=value"), several
+ * lines of an .env file, or quotes around the value.
+ */
+export function secretValue(raw: string | undefined, name: string): string {
+  const lines = String(raw ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const own = lines.find((l) => l.startsWith(`${name}=`));
+  let v = own ? own.slice(name.length + 1) : (lines[0] ?? "");
+  v = v.replace(new RegExp(`^${name}\\s*=\\s*`), "").trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+  return v;
+}
+
+/** The Evolution server address. Path parts such as "EVOLUTION_INSTANCE=uniquestar" pasted after it are dropped. */
+export function baseUrl(raw: string | undefined): string {
+  const v = secretValue(raw, "EVOLUTION_API_URL").split(/\s+/)[0] ?? "";
+  try {
+    const u = new URL(v);
+    const path = u.pathname.split("/").filter((p) => p && !p.includes("=")).join("/");
+    return `${u.origin}${path ? `/${path}` : ""}`;
+  } catch {
+    return v.replace(/\/+$/, "");
+  }
+}
+
+const base = () => baseUrl(Deno.env.get("EVOLUTION_API_URL"));
+const key = () => secretValue(Deno.env.get("EVOLUTION_API_KEY"), "EVOLUTION_API_KEY");
+export const instance = () => secretValue(Deno.env.get("EVOLUTION_INSTANCE"), "EVOLUTION_INSTANCE") || "uniquestar";
 
 export function configured(): string | null {
   if (!base() || !key()) return "WhatsApp is not set up yet: add EVOLUTION_API_URL and EVOLUTION_API_KEY to the Supabase function secrets.";
