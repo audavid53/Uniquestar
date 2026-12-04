@@ -1,0 +1,148 @@
+// Google Gemini: reads payment receipts and writes parent messages.
+// Secrets: GEMINI_API_KEY (and optionally GEMINI_MODEL).
+
+const model = () => (Deno.env.get("GEMINI_MODEL") ?? "gemini-flash-latest").trim();
+
+export function geminiConfigured(): string | null {
+  return Deno.env.get("GEMINI_API_KEY") ? null : "Gemini is not set up yet: add GEMINI_API_KEY to the Supabase function secrets.";
+}
+
+type Part = { text: string } | { inline_data: { mime_type: string; data: string } };
+
+async function generate(parts: Part[], config: Record<string, unknown>): Promise<string> {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model()}:generateContent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": Deno.env.get("GEMINI_API_KEY") ?? "" },
+    body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: config }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Gemini: ${data?.error?.message ?? res.status}`);
+  const text = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "";
+  if (!text) throw new Error("Gemini returned nothing");
+  return text;
+}
+
+export type PaymentReading = {
+  is_payment: boolean;
+  amount: number | null;
+  paid_on: string | null;
+  method: string | null;
+  bank: string | null;
+  reference: string | null;
+  payer_name: string | null;
+  beneficiary_name: string | null;
+  beneficiary_ok: boolean | null;
+  child_names: string[];
+  confidence: number;
+  summary: string;
+};
+
+const schema = {
+  type: "OBJECT",
+  properties: {
+    is_payment: { type: "BOOLEAN" },
+    amount: { type: "NUMBER", nullable: true },
+    paid_on: { type: "STRING", nullable: true },
+    method: { type: "STRING", nullable: true, enum: ["Transfer", "Cash", "POS", "Deposit"] },
+    bank: { type: "STRING", nullable: true },
+    reference: { type: "STRING", nullable: true },
+    payer_name: { type: "STRING", nullable: true },
+    beneficiary_name: { type: "STRING", nullable: true },
+    beneficiary_ok: { type: "BOOLEAN", nullable: true },
+    child_names: { type: "ARRAY", items: { type: "STRING" } },
+    confidence: { type: "NUMBER" },
+    summary: { type: "STRING" },
+  },
+  required: ["is_payment", "confidence", "summary", "child_names"],
+};
+
+export async function readPayment(
+  text: string,
+  media: { base64: string; mimetype: string } | null,
+  ctx: { today: string; bank: string; sender: string },
+): Promise<PaymentReading> {
+  const prompt = `You read WhatsApp messages sent to Unique Star International School (Port Harcourt, Nigeria).
+Decide whether this message reports or proves a school fees payment: a bank transfer receipt or screenshot, a POS slip,
+a bank deposit teller, or a text such as "I have paid 50k for my children's fees". Greetings, questions about fees,
+or messages with no payment are not payments.
+
+If it is a payment, read:
+- amount in naira as a plain number (50k = 50000; ignore bank charges),
+- paid_on as YYYY-MM-DD (today is ${ctx.today}; "today"/"yesterday" are relative to that),
+- method: Transfer, Cash, POS or Deposit,
+- bank, transaction reference / session id, payer (sender account) name,
+- beneficiary (receiving account) name, and beneficiary_ok = true if the money went to the school's account (${ctx.bank}), false if it clearly went elsewhere, null if not shown,
+- child_names: any pupils' names mentioned.
+confidence (0 to 1) is how sure you are that this is a real fees payment with the amount right.
+summary: one short sentence for the school accountant.
+WhatsApp sender name: ${ctx.sender || "unknown"}.
+
+Message text:
+"""${text || "(no text, see attachment)"}"""`;
+  const parts: Part[] = [{ text: prompt }];
+  if (media) parts.push({ inline_data: { mime_type: media.mimetype.split(";")[0], data: media.base64 } });
+  const out = await generate(parts, { temperature: 0, responseMimeType: "application/json", responseSchema: schema });
+  const r = JSON.parse(out);
+  return {
+    is_payment: !!r.is_payment,
+    amount: typeof r.amount === "number" && r.amount > 0 ? Math.round(r.amount * 100) / 100 : null,
+    paid_on: /^\d{4}-\d{2}-\d{2}$/.test(r.paid_on ?? "") ? r.paid_on : null,
+    method: r.method ?? null,
+    bank: r.bank ?? null,
+    reference: r.reference ?? null,
+    payer_name: r.payer_name ?? null,
+    beneficiary_name: r.beneficiary_name ?? null,
+    beneficiary_ok: typeof r.beneficiary_ok === "boolean" ? r.beneficiary_ok : null,
+    child_names: Array.isArray(r.child_names) ? r.child_names.filter((x: unknown) => typeof x === "string") : [],
+    confidence: Math.max(0, Math.min(1, Number(r.confidence) || 0)),
+    summary: String(r.summary ?? ""),
+  };
+}
+
+/** One parent message written from a library template's instructions ("skill"). */
+export async function writeMessage(skill: string, facts: Record<string, unknown>, draft: string): Promise<string> {
+  const prompt = `${skill}
+
+Facts about this family (use only these; never invent amounts, dates or names):
+${JSON.stringify(facts, null, 2)}
+
+A plain version of the message, for reference:
+"""${draft}"""
+
+Reply with the WhatsApp message text only. WhatsApp formatting: *bold*, _italic_. No markdown headings.`;
+  return (await generate([{ text: prompt }], { temperature: 0.6 })).trim();
+}
+
+/** A new library entry from a short description. */
+export async function draftTemplate(description: string, placeholders: string[]) {
+  const prompt = `You help Unique Star International School (Port Harcourt, Nigeria) build a library of WhatsApp messages to parents.
+Write a reusable template for: ${description}
+
+Use these placeholders where they fit, written exactly like {{parent_name}}: ${placeholders.join(", ")}.
+A line whose placeholder has no value is dropped, so keep each money figure on its own line.
+Keep it warm, clear and short, in polite Nigerian school English, with WhatsApp *bold* for the sign-off lines.
+Also write "skill": instructions another AI can follow to personalise this message for one family.`;
+  const out = await generate([{ text: prompt }], {
+    temperature: 0.5,
+    responseMimeType: "application/json",
+    responseSchema: {
+      type: "OBJECT",
+      properties: { name: { type: "STRING" }, description: { type: "STRING" }, body: { type: "STRING" }, skill: { type: "STRING" } },
+      required: ["name", "body", "skill"],
+    },
+  });
+  return JSON.parse(out) as { name: string; description?: string; body: string; skill: string };
+}
+
+/** A letter body for the letterhead from a short description. */
+export async function draftLetter(description: string, facts: string): Promise<string> {
+  const prompt = `Write the body of a formal letter from Unique Star International School, Port Harcourt, Nigeria.
+It will be printed on the school letterhead (the heading and address are already there), so do not repeat them.
+About: ${description}
+${facts ? `Facts to use: ${facts}` : ""}
+
+Format: plain paragraphs separated by a blank line. You may use **bold**, lines starting "- " for bullet points,
+and "| a | b |" rows for a small table. Start with the salutation (e.g. "Dear Parents,") and end with a sign-off
+line such as "Yours faithfully," followed by "The Proprietress". No title line, no date, no markdown headings.`;
+  return (await generate([{ text: prompt }], { temperature: 0.5 })).trim();
+}

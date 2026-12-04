@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase, fullName, signedUrls } from '../supabase.js';
-import { TRAITS, TRAIT_RATINGS, ageOn, computeClass, gradeOf, ordinal, remarkOf } from '../lib/grading.js';
-import { buildResultDocx, saveBlob, zipFiles } from '../lib/docx.js';
+import { GRADES, TRAITS, TRAIT_RATINGS, ageOn, computeClass, gradeOf, ordinal, remarkOf } from '../lib/grading.js';
+import { buildResultDocx, saveBlob } from '../lib/docx.js';
+import { blobToDataUrl, resultSheetsPdf } from '../lib/pdf.js';
 import TermPills from '../components/TermPills.jsx';
 import { recall, remember } from '../lib/memory.js';
 
@@ -44,7 +45,8 @@ export default function Results({ ctx }) {
     if (st) setOpenRaw(st);
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function build(st) {
+  /** Everything printed on one child's result sheet. */
+  async function sheet(st) {
     const sum = calc.perStudent[st.id];
     const sh = data.sheets[st.id] || {};
     const rows = data.subjects.filter((sub) => sum.subjectTotals[sub.id] !== null).map((sub) => {
@@ -68,25 +70,34 @@ export default function Results({ ctx }) {
     };
     let photo = null;
     if (st.photo_path) photo = (await supabase.storage.from('photos').download(st.photo_path)).data || null;
-    return buildResultDocx({ templateKey: cls.template_key, fields, rows, photo });
+    return { templateKey: cls.template_key, fields, rows, photo };
   }
-  const fileName = (st) => `${cls.name} - ${fullName(st).toUpperCase()}.docx`.replace(/[\\/:*?"<>|]/g, '');
+  const baseName = (st) => `${cls.name} - ${fullName(st).toUpperCase()}`.replace(/[\\/:*?"<>|]/g, '');
+  const pdfOf = async (sheets, title) => resultSheetsPdf(
+    await Promise.all(sheets.map(async (x) => ({ ...x, photo: x.photo ? await blobToDataUrl(x.photo) : null }))),
+    { grades: GRADES, traits: TRAITS, title });
 
-  async function downloadOne(st) {
+  async function downloadOne(st, word) {
     setBusy('Preparing…');
-    try { saveBlob(await build(st), fileName(st)); } catch (e) { notify(e.message); }
+    try {
+      const s = await sheet(st);
+      if (word) saveBlob(await buildResultDocx(s), `${baseName(st)}.docx`);
+      else saveBlob(await pdfOf([s], baseName(st)), `${baseName(st)}.pdf`);
+    } catch (e) { notify(e.message); }
     setBusy('');
   }
   async function downloadAll() {
     const ready = data.students.filter((s) => calc.perStudent[s.id].subjectsTaken);
     if (!ready.length) return notify('No marks have been entered yet.');
     try {
-      const files = [];
+      const sheets = [];
       for (const [i, st] of ready.entries()) {
         setBusy(`Preparing ${i + 1} of ${ready.length}…`);
-        files.push({ name: fileName(st), blob: await build(st) });
+        sheets.push(await sheet(st));
       }
-      saveBlob(await zipFiles(files), `${cls.name} results ${term.name} ${term.session}.zip`.replace(/\//g, '-'));
+      setBusy('Making the PDF…');
+      const name = `${cls.name} results ${term.name} ${term.session}`.replace(/\//g, '-');
+      saveBlob(await pdfOf(sheets, name), `${name}.pdf`);
     } catch (e) { notify(e.message); }
     setBusy('');
   }
@@ -121,10 +132,10 @@ export default function Results({ ctx }) {
       </div>
       <p className="hello">Tap a child to write their comment and behaviour.</p>
       {busy && <p className="note">{busy}</p>}
-      <button className="btn btn-primary fab" disabled={!!busy} onClick={downloadAll}>⬇ Download whole class</button>
+      <button className="btn btn-primary fab" disabled={!!busy} onClick={downloadAll}>⬇ Download whole class (PDF)</button>
 
       {open && <ChildResult ctx={ctx} st={open} data={data} calc={calc} term={term} busy={busy}
-        onDownload={() => downloadOne(open)} onClose={() => setOpen(null)}
+        onDownload={(word) => downloadOne(open, word)} onClose={() => setOpen(null)}
         onSheet={(patch) => setData((d) => ({ ...d, sheets: { ...d.sheets, [open.id]: { ...(d.sheets[open.id] || {}), ...patch } } }))} />}
     </>
   );
@@ -199,9 +210,10 @@ function ChildResult({ ctx, st, data, calc, term, busy, onDownload, onClose, onS
             <input className="caps" value={sh.teacher_name ?? profile.full_name ?? ''} onChange={(e) => onSheet({ teacher_name: e.target.value.toUpperCase() })} onBlur={(e) => save({ teacher_name: e.target.value.toUpperCase() })} /></label>
         </div>
         <div className="two" style={{ marginTop: 6 }}>
-          <button className="btn btn-soft" disabled={!p.subjectsTaken || !!busy} onClick={onDownload}>{busy || '⬇ Download'}</button>
+          <button className="btn btn-soft" disabled={!p.subjectsTaken || !!busy} onClick={() => onDownload(false)}>{busy || '⬇ Download PDF'}</button>
           <button className="btn btn-primary" onClick={done}>Done ✓</button>
         </div>
+        {p.subjectsTaken > 0 && <p className="note"><button className="link" disabled={!!busy} onClick={() => onDownload(true)}>Word copy (.docx)</button></p>}
       </div>
     </div>
   );

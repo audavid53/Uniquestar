@@ -47,12 +47,6 @@ export async function buildResultDocx({ templateKey, fields, rows, photo }) {
   });
 }
 
-export async function zipFiles(files) {
-  const zip = new JSZip();
-  for (const f of files) zip.file(f.name, f.blob);
-  return zip.generateAsync({ type: 'blob' });
-}
-
 export function saveBlob(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

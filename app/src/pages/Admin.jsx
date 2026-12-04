@@ -12,7 +12,7 @@ export const DUTIES = {
   head_secondary: 'Head of Secondary',
 };
 const DUTY_HELP = {
-  finance: 'School fees for every family',
+  finance: 'Finance, parent messages and letters',
   digital: "Children's photos in every class",
   head_nursery: 'Subject lists for Crèche to Transition',
   head_primary: 'Subject lists for Grade 1 to 5',

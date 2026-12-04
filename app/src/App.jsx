@@ -6,7 +6,10 @@ import ClassHome from './pages/ClassHome.jsx';
 import Children from './pages/Children.jsx';
 import Scores from './pages/Scores.jsx';
 import Results from './pages/Results.jsx';
-import Fees from './pages/Fees.jsx';
+import Finance from './pages/Finance.jsx';
+import Messages from './pages/Messages.jsx';
+import Documents from './pages/Documents.jsx';
+import ConfirmPayment from './components/ConfirmPayment.jsx';
 import Photos from './pages/Photos.jsx';
 import Subjects from './pages/Subjects.jsx';
 import Admin from './pages/Admin.jsx';
@@ -29,13 +32,31 @@ const CLASS_PAGES = {
 };
 // school-wide duties
 const SCHOOL_PAGES = {
-  fees: { icon: '💳', label: 'School fees', role: 'finance' },
+  fees: { icon: '💰', label: 'Finance', role: 'finance' },
+  messages: { icon: '💬', label: 'Parent messages', role: 'finance' },
+  documents: { icon: '📝', label: 'Letters & documents', role: 'finance' },
   photos: { icon: '📷', label: 'Photos', role: 'digital' },
   subjects: { icon: '📚', label: 'Subject lists', role: 'head' },
   admin: { icon: '⚙️', label: 'Admin', role: 'admin' },
 };
 
 export default function App() {
+  // The proprietress's confirmation link (#/confirm/<token>) works without signing in.
+  const confirm = window.location.hash.match(/^#\/confirm\/([\w-]+)/);
+  if (confirm) return <ConfirmScreen token={confirm[1]} />;
+  return <SignedIn />;
+}
+
+function ConfirmScreen({ token }) {
+  return (
+    <div className="app">
+      <TopBar title="Confirm payment" sub="Unique Star International School" />
+      <main className="page"><ConfirmPayment token={token} /></main>
+    </div>
+  );
+}
+
+function SignedIn() {
   const [session, setSession] = useState(undefined);
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -144,7 +165,9 @@ function Shell({ session }) {
         {shownPage === 'children' && <Children key={current.cls.id} ctx={ctx} />}
         {shownPage === 'scores' && <Scores key={current.cls.id} ctx={ctx} />}
         {shownPage === 'results' && <Results key={current.cls.id} ctx={ctx} />}
-        {shownPage === 'fees' && <Fees ctx={ctx} />}
+        {shownPage === 'fees' && <Finance ctx={ctx} />}
+        {shownPage === 'messages' && <Messages ctx={ctx} />}
+        {shownPage === 'documents' && <Documents ctx={ctx} />}
         {shownPage === 'photos' && <Photos ctx={ctx} />}
         {shownPage === 'subjects' && <Subjects ctx={ctx} />}
         {shownPage === 'admin' && <Admin ctx={ctx} />}
