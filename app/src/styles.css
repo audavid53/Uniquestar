@@ -409,3 +409,8 @@ label.btn { cursor: pointer; }
 .tl .reply-hint { color: var(--blue); margin: 4px 0 0; font-weight: 600; }
 .export-row { display: flex; gap: 16px; align-items: center; margin: 4px 2px 12px; font-size: 14px; }
 .export-row .muted { margin-left: auto; color: var(--muted); font-size: 13px; }
+
+/* Rewrite the confirmation with Gemini */
+.rewrite { display: flex; gap: 8px; margin: 8px 0 4px; }
+.rewrite input { flex: 1; min-width: 0; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 12px; font-size: 16px; background: #fff; outline: none; }
+.rewrite .btn { width: auto; flex: none; margin: 0; }

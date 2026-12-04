@@ -17,6 +17,7 @@ export default function ConfirmPayment({ token, claimId, onDone }) {
   const [form, setForm] = useState(null);
   const [edited, setEdited] = useState(null); // message text once she changes it by hand
   const [items, setItems] = useState([]); // parts that are not school fees
+  const [instructions, setInstructions] = useState('');
 
   async function load() {
     try {
@@ -75,6 +76,12 @@ export default function ConfirmPayment({ token, claimId, onDone }) {
       if (r.changed) { setErr(r.error); await load(); setEdited(null); } else setResult(r);
       if (!r.changed) onDone?.(r);
     } catch (e) { setErr(e.message); }
+    setBusy('');
+  }
+  /** Gemini rewrites the message to her instructions, keeping every figure. */
+  async function rewrite() {
+    setBusy('Rewriting…');
+    try { setEdited((await wa({ action: 'ai.confirmation', ...who, draft: message, instructions })).text || message); setErr(''); } catch (e) { setErr(e.message); }
     setBusy('');
   }
   async function reject() {
@@ -156,6 +163,10 @@ export default function ConfirmPayment({ token, claimId, onDone }) {
 
       <div className="section-title">Message to the parent {edited !== null && <button className="link" onClick={() => setEdited(null)}>· undo my changes</button>}</div>
       <textarea className="wa-edit" value={message} onChange={(e) => setEdited(e.target.value)} rows={Math.min(22, message.split('\n').length + 2)} />
+      <div className="rewrite">
+        <input value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="Instructions, e.g. warmer, mention the uniform is ready" />
+        <button className="btn btn-soft" disabled={!!busy || !message.trim()} onClick={rewrite}>{busy === 'Rewriting…' ? 'Writing…' : '✨ Rewrite'}</button>
+      </div>
       {!view.family.has_phone && <p className="note">This family has no WhatsApp number: the payment will be recorded but no message can be sent.</p>}
       {view.recipients?.length > 0 && (
         <p className="note" style={{ textAlign: 'left' }}>

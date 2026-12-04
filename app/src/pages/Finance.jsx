@@ -200,6 +200,7 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
   const [reference, setReference] = useState('');
   const [justPaid, setJustPaid] = useState(null);
   const [confirming, setConfirming] = useState(null);
+  const [writing, setWriting] = useState(null); // instructions to start the message to the parent with
   const [tab, setTab] = useState('pay');
   const [busy, setBusy] = useState('');
   const family = data.families[row.family_id] || {};
@@ -302,6 +303,8 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
               <p className="note" style={{ textAlign: 'left' }}>Send the parents a confirmation? It goes to {settings.proprietress_name || 'the proprietress'} first to approve, then to both parents.</p>
               <button className="btn btn-primary" disabled={!!busy} onClick={() => confirmation(justPaid, false)}>{busy || `Send to ${settings.proprietress_name || 'the proprietress'} to approve`}</button>
               {isSuper && <button className="btn btn-soft" style={{ marginTop: 8 }} disabled={!!busy} onClick={() => confirmation(justPaid, true)}>I am approving — preview and send now</button>}
+              <button className="btn btn-soft" style={{ marginTop: 8 }} disabled={!!busy}
+                onClick={() => setWriting(`Thank them for the ${naira(justPaid.total)} paid on ${new Date(justPaid.rows[0].paid_on).toLocaleDateString('en-GB')}; say the accountant will confirm it.`)}>✨ Write my own message to the parent</button>
               <p className="note"><button className="link" onClick={() => setJustPaid(null)}>Not now</button></p>
             </div>
           )}
@@ -316,6 +319,7 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
           </div>
           {split.fees > 0 && <p className="note" style={{ marginTop: -8, marginBottom: 12 }}>New school fees balance: <b>{naira(Math.max(0, calc.balance - split.fees))}</b>{calc.outstandingLeft > 0 && split.fees >= calc.outstandingLeft ? ` · clears ${termWord(data.previousTerm)}` : ''}</p>}
           <button className="btn btn-primary" disabled={!!busy} onClick={record}>{busy || 'Save payment'}</button>
+          <button className="btn btn-soft" style={{ marginTop: 8 }} onClick={() => setWriting('')}>✨ Write a message to the parent</button>
 
           <div className="section-title">Money received this term</div>
           {groups.length === 0 && <p className="note" style={{ textAlign: 'left' }}>No payment yet.</p>}
@@ -358,6 +362,7 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
           <ConfirmPayment claimId={confirming} onDone={() => { loadMore(); onChanged(); }} />
         </Sheet>
       )}
+      {writing !== null && <ParentMessage ctx={ctx} row={row} family={family} start={writing} onClose={() => setWriting(null)} onSent={() => { setWriting(null); loadMore(); }} />}
       {splitting && <SplitPayment ctx={ctx} group={splitting} onClose={() => setSplitting(null)} onSaved={(rows) => { setSplitting(null); if (justPaid?.key === splitting.key) setJustPaid(groupOf(rows)); loadMore(); onChanged(); }} />}
       {editing && <EditPayment ctx={ctx} payment={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); loadMore(); onChanged(); }} />}
     </Sheet>
@@ -366,6 +371,55 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
 
 // ------------------------------------------------------------------ split payments
 /** Rows of one amount the parent paid (same group_id), with their total. */
+/**
+ * A message to the family written by Gemini from the staff member's instructions, using what the
+ * school knows (payments this term, balance, children, recent messages). Edited, then sent.
+ */
+function ParentMessage({ ctx, row, family, start, onClose, onSent }) {
+  const { notify } = ctx;
+  const [hint, setHint] = useState(start || '');
+  const [text, setText] = useState('');
+  const [who, setWho] = useState('both');
+  const [busy, setBusy] = useState('');
+  const to = recipients(family, who);
+  async function draft() {
+    setBusy('draft');
+    try { setText((await wa({ action: 'ai.reply', family_id: row.family_id, hint })).text || ''); } catch (e) { notify(e.message); }
+    setBusy('');
+  }
+  async function send() {
+    if (!to.length) return notify('This family has no WhatsApp number.');
+    if (!text.trim()) return notify('Write the message first.');
+    setBusy('send');
+    try {
+      // written to the family; each parent is greeted by their own name
+      for (const r of to) await wa({ action: 'send', phone: r.phone, text: forRecipient(text.trim(), family, null, r.to), family_id: row.family_id, kind: 'reply' });
+      notify(`Sent to ${to.length === 2 ? 'both parents' : 'the parent'} ✓`);
+      onSent();
+    } catch (e) { notify(e.message); setBusy(''); }
+  }
+  return (
+    <Sheet title={`Message to the ${row.surname} family`} onClose={onClose}>
+      <label className="field"><span>Instructions for the message</span>
+        <textarea rows={3} value={hint} onChange={(e) => setHint(e.target.value)}
+          placeholder="e.g. thank them for the payment, remind them the balance is due before resumption, uniform is ready for collection" />
+      </label>
+      <button className="btn btn-soft" disabled={!!busy} onClick={draft}>{busy === 'draft' ? 'Writing…' : text ? '✨ Write it again' : '✨ Generate the message'}</button>
+      <p className="note" style={{ textAlign: 'left' }}>Gemini uses this family's payments this term, balance, children and recent WhatsApp messages; it does not invent figures.</p>
+      <label className="field" style={{ marginTop: 8 }}><span>Message</span>
+        <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a message, or tap Generate" />
+      </label>
+      {family.mother_phone && family.father_phone && (
+        <div className="choice" style={{ marginBottom: 12 }}>
+          {[['both', 'Both parents'], ['main', 'Mother'], ['father', 'Father']].map(([k, l]) => <button key={k} className={who === k ? 'on' : ''} onClick={() => setWho(k)}>{l}</button>)}
+        </div>
+      )}
+      <p className="note">{to.length ? `Sends to ${to.map((r) => r.phone).join(' and ')}` : 'This family has no WhatsApp number.'}</p>
+      <button className="btn btn-primary" disabled={!!busy || !to.length} onClick={send}>{busy === 'send' ? 'Sending…' : 'Send on WhatsApp'}</button>
+    </Sheet>
+  );
+}
+
 function groupOf(rows) {
   return { key: rows[0]?.group_id || rows[0]?.id, rows, total: rows.reduce((a, p) => a + Number(p.amount), 0), confirmed: rows.some((p) => p.confirmed) };
 }

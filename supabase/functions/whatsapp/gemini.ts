@@ -168,24 +168,39 @@ line such as "Yours faithfully," followed by "The Proprietress". No title line, 
 }
 
 /** A reply to a parent's WhatsApp message, from the conversation so far and the school's facts. */
-export async function draftReply(thread: { from: "parent" | "school"; text: string; when: string }[], facts: Record<string, unknown>, hint: string): Promise<string> {
-  const prompt = `You are the office of Unique Star International School, Port Harcourt, Nigeria, replying to a parent on WhatsApp.
-Write the next message from the school.
+export async function draftReply(thread: { from: "parent" | "school"; text: string; when: string }[], facts: Record<string, unknown>, hint: string, answer = true): Promise<string> {
+  const prompt = `You are the office of Unique Star International School, Port Harcourt, Nigeria, ${answer ? "replying to" : "writing to"} a parent on WhatsApp.
+Write the next message from the school.${answer ? "" : " It is not an answer to a particular message: write what the staff member asks for (often about a payment just recorded), using the conversation only as background."}
 
-The conversation so far (oldest first; the last parent message is the one to answer):
-${thread.map((m) => `[${m.when}] ${m.from === "parent" ? "PARENT" : "SCHOOL"}: ${m.text}`).join("\n")}
+The conversation so far (oldest first${answer ? "; the last parent message is the one to answer" : ""}):
+${thread.length ? thread.map((m) => `[${m.when}] ${m.from === "parent" ? "PARENT" : "SCHOOL"}: ${m.text}`).join("\n") : "(no messages yet)"}
 
 Facts you may use (never invent amounts, dates, names or promises that are not here):
 ${JSON.stringify(facts, null, 2)}
 ${hint ? `\nThe staff member wants the reply to say: ${hint}\n` : ""}
 Rules:
 - Warm, polite, short Nigerian school English. Greet the parent by the name in the facts (e.g. "Good afternoon, Mrs. Eyen").
-- Answer what the parent asked. If a fact needed is missing, say the office will check and get back to them.
+- ${answer ? "Answer what the parent asked." : "Follow the staff member's instructions."} If a fact needed is missing, say the office will check and get back to them.
 - A complaint: thank them, apologise for the experience, say the matter will be looked into. Do not argue or admit fault for specifics you do not know.
 - Fees: only quote figures from the facts. Payments are confirmed after the accountant checks them.
 - WhatsApp formatting only (*bold*). End with:
 *From the office of the accountant*
 *Unique Star School*
 Reply with the message text only.`;
+  return (await generate([{ text: prompt }], { temperature: 0.4 })).trim();
+}
+
+/** A message rewritten to follow the staff member's instructions, keeping every figure and date. */
+export async function rewriteMessage(draft: string, instructions: string): Promise<string> {
+  const prompt = `You help the office of Unique Star International School, Port Harcourt, Nigeria, write a WhatsApp message to a parent.
+Rewrite the message below so it follows these instructions: ${instructions || "make it warm and natural"}
+
+Keep every amount, date, name, account detail and balance exactly as written; do not add figures, dates or promises
+that are not in the message or the instructions. Keep the greeting to the same parent and the closing lines
+("*From the office of the accountant*" / "*Unique Star School*") if it has them. Polite Nigerian school English,
+WhatsApp formatting only (*bold*). Reply with the message text only.
+
+The message:
+"""${draft}"""`;
   return (await generate([{ text: prompt }], { temperature: 0.4 })).trim();
 }

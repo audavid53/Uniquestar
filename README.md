@@ -58,6 +58,8 @@ A growing library of message types (fees packet, fees breakdown, payment confirm
 
 **Reply**: in *Sent & received*, tap a parent's message. Gemini drafts a reply from the conversation and the family's facts (children, fees, balance; say what it should say if you like); edit it and *Send on WhatsApp*.
 
+**Message after recording a payment**: in a family's *💳 Payment* tab, *✨ Write a message to the parent* (or *Write my own message* right after saving one). Type instructions ("thank them, remind them the balance is due before resumption"), *Generate*: Gemini writes it from the family's payments this term, balance, children and recent messages, never inventing figures. Edit, choose both parents or one (each is greeted by their own name) and send. On the confirmation screen the proprietress can also type instructions and *✨ Rewrite* the confirmation; every amount and date stays as it is.
+
 **Send** → choose who (everyone, owing, owe last term, below 60%, a class, or picked families; both parents by default, or the main parent only) → review and edit every draft → send a sample to the proprietress → send. Messages go one at a time through Evolution API and are logged under *History*.
 
 ## Families & staff

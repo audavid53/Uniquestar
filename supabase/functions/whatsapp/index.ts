@@ -11,7 +11,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, SupabaseClient } from "npm:@supabase/supabase-js@2.45.4";
 import { decodeBase64, encodeBase64 } from "jsr:@std/encoding@1/base64";
 import * as wa from "./evolution.ts";
-import { draftLetter, draftReply, draftTemplate, geminiConfigured, readPayment, writeMessage } from "./gemini.ts";
+import { draftLetter, draftReply, draftTemplate, geminiConfigured, readPayment, rewriteMessage, writeMessage } from "./gemini.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -642,10 +642,17 @@ async function webhook(req: Request, url: URL) {
 }
 
 // ------------------------------------------------------------------ replying to a parent
-/** A drafted reply to one incoming message, with the family's facts. The office edits and sends it. */
-async function replyFor(messageId: string, hint: string) {
-  const { data: msg } = await db.from("wa_messages").select("id, phone, family_id, direction, body, created_at").eq("id", messageId).maybeSingle();
-  if (!msg || msg.direction !== "in") throw new Problem("Choose a message from a parent.");
+/**
+ * A drafted reply to one incoming message, or (with a family and no message) a message to that
+ * family written from the staff member's instructions, with the family's facts. The office edits and sends it.
+ */
+async function replyFor(messageId: string, hint: string, forFamily: string | null = null) {
+  let msg: any = null;
+  if (messageId) {
+    ({ data: msg } = await db.from("wa_messages").select("id, phone, family_id, direction, body, created_at").eq("id", messageId).maybeSingle());
+    if (!msg || msg.direction !== "in") throw new Problem("Choose a message from a parent.");
+  } else if (!forFamily) throw new Problem("Choose a message or a family.");
+  else msg = { id: null, phone: null, family_id: forFamily, created_at: new Date().toISOString() };
   const s = await settings();
   let familyId = msg.family_id as string | null;
   if (!familyId && msg.phone) {
@@ -680,11 +687,16 @@ async function replyFor(messageId: string, hint: string) {
         balance: naira(Math.max(0, Number(status.balance))), last_term_still_owed: Number(status.brought_forward) > 0 ? naira(Math.max(0, Number(status.brought_forward) - Number(status.paid))) : null,
       };
     }
+    const { data: pays } = await db.from("payments").select("amount, purpose, description, paid_on, method, confirmed")
+      .eq("family_id", familyId).eq("term_id", s.fees_term_id).order("paid_on", { ascending: false }).limit(8);
+    if (pays?.length) {
+      facts.payments_this_term = pays.map((p: any) => `${naira(p.amount)} ${p.purpose === "other" ? (p.description || "other") : (PURPOSES[p.purpose] ?? p.purpose).toLowerCase()} by ${String(p.method ?? "transfer").toLowerCase()} on ${longDate(p.paid_on)}${p.confirmed ? "" : " (recorded at the office, not yet confirmed by the proprietress)"}`);
+    }
   } else {
     facts.parent_name = null;
     facts.note = "This number is not on any family in the school's records.";
   }
-  return { text: await draftReply(thread, facts, hint), family_id: familyId, phone: msg.phone };
+  return { text: await draftReply(thread, facts, hint, !!messageId), family_id: familyId, phone: msg.phone };
 }
 
 // ------------------------------------------------------------------ app actions
@@ -830,7 +842,15 @@ async function act(req: Request, body: any) {
     case "ai.reply": {
       mustBeFinance(staff);
       const g = geminiConfigured(); if (g) throw new Problem(g, 503);
-      return replyFor(String(body.message_id ?? ""), String(body.hint ?? "").slice(0, 500));
+      return replyFor(String(body.message_id ?? ""), String(body.hint ?? "").slice(0, 500), body.family_id ? String(body.family_id) : null);
+    }
+    case "ai.confirmation": {
+      // the payment confirmation, rewritten to the proprietress's (or a super admin's) instructions
+      await claimFor(body, staff);
+      const g = geminiConfigured(); if (g) throw new Problem(g, 503);
+      const draft = String(body.draft ?? "").slice(0, 4000);
+      if (!draft.trim()) throw new Problem("The message is empty.");
+      return { text: await rewriteMessage(draft, String(body.instructions ?? "").slice(0, 500)) };
     }
     case "ai.letter": {
       // letters & documents belong to administrators; finance staff draft letters too
