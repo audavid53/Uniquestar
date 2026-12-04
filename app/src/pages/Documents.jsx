@@ -39,7 +39,7 @@ export default function Documents({ ctx }) {
       </div>
       {tab === 'letters' ? (
         <>
-          <p className="hello">Letters and certificates for the school: start from a template, then download the PDF for printing or send it on WhatsApp.</p>
+          <p className="hello">Letters and certificates for the school: start from a template, then download the PDF for printing or send it on WhatsApp. Everything is saved, and a copy of each PDF sent is kept; only a super admin can delete.</p>
           <div className="card">
             {!docs.length && <div className="empty">Nothing yet. Press ＋ New document.</div>}
             {docs.map((d) => (
@@ -49,6 +49,7 @@ export default function Documents({ ctx }) {
                   <div className="name">{d.title || 'Untitled'}</div>
                   <div className="sub">{d.data?.serial ? `${d.data.serial} · ` : d.recipient ? `${d.recipient} · ` : ''}{longDate(d.doc_date)}</div>
                 </div>
+                {d.sent_at && <span className="tag ok" title={`Sent ${(d.sent_log || []).length} time(s)`}>Sent ✓</span>}
                 <span className="chev">›</span>
               </div>
             ))}
@@ -83,7 +84,7 @@ export default function Documents({ ctx }) {
 }
 
 function Editor({ ctx, doc, onClose, onSaved }) {
-  const { notify, session } = ctx;
+  const { notify, session, isSuper } = ctx;
   const [d, setD] = useState(doc);
   const [busy, setBusy] = useState('');
   const [ask, setAsk] = useState(false);
@@ -135,9 +136,10 @@ function Editor({ ctx, doc, onClose, onSaved }) {
     setBusy('');
   }
   async function remove() {
-    if (!window.confirm('Delete this letter?')) return;
-    const { error } = await supabase.from('documents').delete().eq('id', d.id);
+    if (!window.confirm('Delete this letter? It cannot be brought back.')) return;
+    const { data: gone, error } = await supabase.from('documents').delete().eq('id', d.id).select('id');
     if (error) return notify(error.message);
+    if (!gone?.length) return notify('Only a super admin can delete documents.');
     onSaved(); onClose();
   }
 
@@ -174,24 +176,25 @@ function Editor({ ctx, doc, onClose, onSaved }) {
       <div className="doc-actions">
         <button className="btn btn-soft" disabled={!!busy} onClick={() => save(false)}>Save</button>
         <button className="btn btn-primary" disabled={!!busy || !d.body.trim()} onClick={download}>{busy || '⬇ PDF for printing'}</button>
-        <button className="btn btn-primary" disabled={!!busy || !d.body.trim()} onClick={() => setSending(true)}>Send on WhatsApp</button>
+        <button className="btn btn-primary" disabled={!!busy || !d.body.trim()} onClick={async () => { if (await save(true)) setSending(true); }}>Send on WhatsApp</button>
       </div>
       <p className="note">
         <button className="link" disabled={!!busy || !d.body.trim()} onClick={toLibrary}>Add to School PDFs (to send to many parents)</button>
-        {d.id && <> · <button className="link danger" onClick={remove}>Delete</button></>}
+        {d.id && isSuper && <> · <button className="link danger" onClick={remove}>Delete</button></>}
       </p>
-      {sending && <SendDoc ctx={ctx} doc={d} pdf={pdf} onClose={() => setSending(false)} />}
+      <SentLog ctx={ctx} doc={d} />
+      {sending && <SendDoc ctx={ctx} doc={d} pdf={pdf} onClose={() => setSending(false)} onSent={(next) => { setD(next); onSaved(); }} />}
     </Sheet>
   );
 }
 
-function SendDoc({ ctx, doc, pdf, onClose, familyId = null, caption: firstCaption = null }) {
+function SendDoc({ ctx, doc, pdf, onClose, onSent, familyId = null, caption: firstCaption = null }) {
   const { notify } = ctx;
   const [mode, setMode] = useState('family');
   const [q, setQ] = useState('');
   const [families, setFamilies] = useState([]);
   const [fam, setFam] = useState(null);
-  const [both, setBoth] = useState(false);
+  const [both, setBoth] = useState(true);
   const [phone, setPhone] = useState('');
   const [caption, setCaption] = useState(firstCaption || `Please find attached: ${doc.title || 'a letter from Unique Star International School'}.`);
   const [settings, setSettings] = useState({});
@@ -212,11 +215,19 @@ function SendDoc({ ctx, doc, pdf, onClose, familyId = null, caption: firstCaptio
     setBusy('Sending…');
     try {
       const base64 = await blobToBase64(await pdf());
+      const log = [];
       for (const p of to) {
-        await wa({ action: 'send', phone: p, text: caption || undefined, family_id: fam?.id || null, kind: 'document',
+        const r = await wa({ action: 'send', phone: p, text: caption || undefined, family_id: fam?.id || null, kind: 'document',
           attachments: [{ base64, fileName: `${safeName(doc.title)}.pdf`, mimetype: 'application/pdf' }] });
+        log.push({ at: new Date().toISOString(), to: mode === 'family' ? fam?.surname : mode === 'proprietress' ? (settings.proprietress_name || 'Proprietress') : 'Number', phone: p, path: r?.files?.[0]?.path || null });
       }
-      notify('Sent ✓'); onClose();
+      // the document remembers every time it was sent, with the copy of the PDF that went
+      if (doc.id) {
+        const { data: next } = await supabase.from('documents').update({ sent_at: new Date().toISOString(), sent_log: [...(doc.sent_log || []), ...log] })
+          .eq('id', doc.id).select('*').single();
+        if (next) onSent?.(next);
+      }
+      notify('Sent and saved ✓'); onClose();
     } catch (e) { notify(e.message); }
     setBusy('');
   }
@@ -241,6 +252,30 @@ function SendDoc({ ctx, doc, pdf, onClose, familyId = null, caption: firstCaptio
       <label className="field"><span>Message with it</span><textarea value={caption} onChange={(e) => setCaption(e.target.value)} style={{ minHeight: 70 }} /></label>
       <button className="btn btn-primary" disabled={!!busy || !to.length} onClick={send}>{busy || 'Send'}</button>
     </Sheet>
+  );
+}
+
+/** When and to whom a document went, with the copy of each PDF that was sent. */
+function SentLog({ ctx, doc }) {
+  const log = doc.sent_log || [];
+  if (!log.length) return null;
+  async function open(path) {
+    const { data, error } = await supabase.storage.from('finance').createSignedUrl(path, 600);
+    if (error) return ctx.notify(error.message);
+    window.open(data.signedUrl, '_blank', 'noopener');
+  }
+  return (
+    <>
+      <div className="section-title">Sent</div>
+      <div className="card">
+        {[...log].reverse().map((l, i) => (
+          <div key={i} className="row" style={{ cursor: 'default' }}>
+            <div className="main"><div className="name">{l.to || 'WhatsApp'}</div><div className="sub">{new Date(l.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} · +{String(l.phone || '').replace(/\D/g, '')}</div></div>
+            {l.path && <button className="link" onClick={() => open(l.path)}>PDF sent</button>}
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -323,7 +358,7 @@ function PickPupil({ onPick, onClose }) {
 }
 
 function CertificateEditor({ ctx, doc, onClose, onSaved }) {
-  const { notify, session } = ctx;
+  const { notify, session, isSuper } = ctx;
   const [d, setD] = useState(doc);
   const [f, setF] = useState(doc.data?.student_id ? doc.data : null);
   const [student, setStudent] = useState(null);
@@ -398,9 +433,10 @@ function CertificateEditor({ ctx, doc, onClose, onSaved }) {
   }
   async function send() { if (await save(true)) setSending(true); }
   async function remove() {
-    if (!window.confirm(`Delete certificate ${f.serial}?`)) return;
-    const { error } = await supabase.from('documents').delete().eq('id', d.id);
+    if (!window.confirm(`Delete certificate ${f.serial}? It cannot be brought back.`)) return;
+    const { data: gone, error } = await supabase.from('documents').delete().eq('id', d.id).select('id');
     if (error) return notify(error.message);
+    if (!gone?.length) return notify('Only a super admin can delete documents.');
     onSaved(); onClose();
   }
 
@@ -446,8 +482,9 @@ function CertificateEditor({ ctx, doc, onClose, onSaved }) {
         <button className="btn btn-primary" disabled={!!busy} onClick={download}>{busy || '⬇ PDF for printing'}</button>
         <button className="btn btn-primary" disabled={!!busy} onClick={send}>Send on WhatsApp</button>
       </div>
-      {d.id && <p className="note"><button className="link danger" onClick={remove}>Delete</button></p>}
-      {sending && <SendDoc ctx={ctx} doc={{ title: fileName.replace(/\.pdf$/, '') }} pdf={pdf} familyId={student?.family_id || null}
+      {d.id && isSuper && <p className="note"><button className="link danger" onClick={remove}>Delete</button></p>}
+      <SentLog ctx={ctx} doc={d} />
+      {sending && <SendDoc ctx={ctx} doc={{ ...d, title: fileName.replace(/\.pdf$/, '') }} pdf={pdf} familyId={student?.family_id || null} onSent={(next) => { setD(next); onSaved(); }}
         caption={`Please find attached the transfer certificate for ${f.pupil_name}.`} onClose={() => setSending(false)} />}
     </Sheet>
   );

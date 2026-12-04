@@ -3,17 +3,15 @@ import { supabase, fullName } from '../supabase.js';
 import { LIMITS, gradeOf, totalOf } from '../lib/grading.js';
 import { invalidField, mergeBoxes, num as n, fmt, toRow } from '../lib/scoreDrafts.js';
 import { flush, pendingCount, pendingFor, queueScore, subscribe, syncStatus } from '../lib/scoreQueue.js';
-import TermPills from '../components/TermPills.jsx';
 import { recall, remember } from '../lib/memory.js';
 
 const LABEL = { ca1: 'CA 1 (20)', ca2: 'CA 2 (20)', exam: 'Exam (60)' };
 
 export default function Scores({ ctx }) {
-  const { cls, full, subjectIds, subjects: allSubjects, terms, notify, profile } = ctx;
+  const { cls, full, subjectIds, subjects: allSubjects, notify, profile } = ctx;
   const [scores, setScores] = useState(null); // null while this subject's marks load
-  const [termId, setTermIdRaw] = useState(ctx.currentTerm.id);
-  const setTermId = (id) => { setScores(null); setTermIdRaw(id); };
-  const currentTerm = terms.find((t) => t.id === termId) || ctx.currentTerm;
+  // marks are always for the current term (the admin moves the school to the next term)
+  const currentTerm = ctx.currentTerm;
   const subjects = allSubjects.filter((s) => s.class_id === cls.id && (full || subjectIds?.includes(s.id)));
   // carry on with the subject this class was last on
   const [subjectId, setSubjectIdRaw] = useState(() => {
@@ -78,7 +76,7 @@ export default function Scores({ ctx }) {
   return (
     <>
       {full && <div className="stepbar"><b>Step 2 of 3</b> · Enter scores</div>}
-      <TermPills terms={terms} value={currentTerm.id} onChange={setTermId} />
+      {full && <WhoHasRecorded cls={cls} subjects={subjects} students={students} term={currentTerm} onPick={setSubjectId} />}
       <div className="pills">
         {subjects.map((s) => (
           <button key={s.id} className={`pill ${s.id === subjectId ? 'on' : ''}`} onClick={() => setSubjectId(s.id)}>{s.name}</button>
@@ -143,6 +141,56 @@ function SaveStatus({ waiting, status, offlineLoad, onRetry }) {
     <div className="sync warn">
       {waiting} {waiting === 1 ? 'child' : 'children'}’s marks are kept safely on this phone and will be sent when the connection is back.
       {status.offline && <button className="link" onClick={onRetry}>Send now</button>}
+    </div>
+  );
+}
+
+/**
+ * For the class / form teacher: which subject teachers have recorded their marks this term.
+ * A teacher has recorded when every child has an exam mark in their subject.
+ */
+function WhoHasRecorded({ cls, subjects, students, term, onPick }) {
+  const [rows, setRows] = useState(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const ids = students.map((s) => s.id);
+      const [t, sc] = await Promise.all([
+        supabase.rpc('class_subject_teachers', { p_class: cls.id }),
+        supabase.from('scores').select('student_id, subject_id').eq('term_id', term.id).not('exam', 'is', null).in('student_id', ids),
+      ]);
+      if (!live) return;
+      const teacher = Object.fromEntries((t.data || []).map((r) => [r.subject_id, r.teacher]));
+      const done = {};
+      for (const r of sc.data || []) done[r.subject_id] = (done[r.subject_id] || 0) + 1;
+      setRows(subjects.map((s) => ({ id: s.id, name: s.name, teacher: teacher[s.id] || null, done: done[s.id] || 0 })));
+    })();
+    return () => { live = false; };
+  }, [cls.id, term.id, subjects.length, students.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!rows) return null;
+  const of = students.length;
+  const recorded = rows.filter((r) => r.done >= of).length;
+  const started = rows.filter((r) => r.done > 0 && r.done < of).length;
+  const teachers = new Set(rows.filter((r) => r.done >= of).map((r) => r.teacher || 'Class teacher')).size;
+  const allTeachers = new Set(rows.map((r) => r.teacher || 'Class teacher')).size;
+  return (
+    <div className={`who ${recorded === rows.length ? 'ok' : ''}`}>
+      <button className="who-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span><b>{teachers} of {allTeachers}</b> teachers have recorded their scores · {recorded}/{rows.length} subjects{started ? ` · ${started} in progress` : ''}</span>
+        <span className="caret">{open ? '▴' : '▾'}</span>
+      </button>
+      {open && (
+        <div className="who-list">
+          {rows.map((r) => (
+            <button key={r.id} className="who-row" onClick={() => { onPick(r.id); setOpen(false); }}>
+              <span className="main"><b>{r.name}</b><small>{r.teacher || 'No subject teacher (class teacher)'}</small></span>
+              <span className={`tag ${r.done >= of ? 'ok' : r.done ? 'warn' : 'bad'}`}>{r.done >= of ? '✓ Recorded' : r.done ? `${r.done}/${of}` : 'Not started'}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

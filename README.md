@@ -7,7 +7,7 @@ Everything is behind the **☰ menu**; each screen has one main button.
 **Teachers** follow three steps for each class (the *My class* page shows progress):
 
 1. **Check children** (class teacher) - names, boy/girl, age, reg. no, parents' WhatsApp numbers.
-2. **Enter scores** - pick a subject, type CA 1 (/20), CA 2 (/20), Exam (/60). Totals and grades appear instantly and save by themselves. Subject teachers only see their subjects.
+2. **Enter scores** - pick a subject, type CA 1 (/20), CA 2 (/20), Exam (/60). Totals and grades appear instantly and save by themselves. Scores always go into the current term. Subject teachers only see their subjects. The class / form teacher sees **who has recorded their scores** (how many of the class's subject teachers have entered exam marks, subject by subject).
 3. **Results & comments** (class teacher) - class ranked by average with the class average; per child: comment, behaviour, days absent, **Download PDF** of the result sheet on the school letterhead (a Word copy is still offered). **Download whole class** gives one PDF, a page per child. Any term can be chosen.
 
 A teacher can teach any number of classes, as class teacher in some and subject teacher in others (*My classes*); an admin approves each.
@@ -22,6 +22,7 @@ In **JSS and SS** the class lead is the **form teacher**: they cross-check the c
 | Digital administrator | **Photos** for every class: bulk upload, Drive import, re-frame; passport crop with blue background |
 | Head of Nursery / Grade / Secondary | **Subject lists** for the classes in their section |
 | Administrator | Everything, plus approving teachers, staff duties and terms |
+| Super administrator | Everything an administrator sees. Only a super admin can change or delete a **confirmed payment**, confirm a payment inside the app, or delete a letter, certificate, sent-message record or saved copy of a sent PDF. Set only in the database (`profiles.super_admin`), never from the app. |
 
 The app can be added to a phone's home screen (web-app manifest with the school crest).
 
@@ -32,6 +33,10 @@ Laid out like the *Fees Ledger* sheet: per family, the term's fees after discoun
 * The top cards show what has been collected, what is left, and how much of **last term's outstanding** is still unpaid.
 * Filters: **Follow up** (who to chase first: owing last term, below 60% of fees, longest since a reminder), **Owe last term**, **Below 60%**, **Owing**, **Paid**, **WhatsApp payments**. Any list downloads as a PDF.
 * **＋ Record a payment** → pick the family → type the amount, choose **Cash / Transfer / POS**, save. The new balance shows before saving. Payments clear last term's outstanding first.
+* **Split a payment**: one amount can be divided into school fees and other bills: **Uniform**, **Lesson fee**, **Books** or **Other** (with a description). E.g. ₦88,000 = ₦66,000 school fees + ₦22,000 uniform. The parts are saved as linked rows; only the school-fees part counts towards the fees balance, and the confirmation message names each part.
+* Once the proprietress confirms a payment it shows 🔒 *Confirmed* and only a super admin can edit or delete it.
+* **Bill & contacts** fills in the **number of children** from the class lists, with each child's tuition and the schedule discount (3 children ₦10,000; 4 children half the 4th child's tuition; 5 or more the 5th child's tuition).
+* The **fees breakdown PDF** follows the school's Word fee schedule: serif title, shaded table with borders, summary with the balance due, notes and account details (fonts Carlito and Caladea in `app/public/fonts`, metric-compatible with Calibri and Cambria, SIL OFL).
 * Each family also has **Remind** (WhatsApp reminder from the library), **Breakdown** (fees breakdown PDF, download or send), **History** (notes, promises to pay, every message sent) and **Bill & contacts**.
 
 ### Payments sent on WhatsApp
@@ -39,15 +44,17 @@ Laid out like the *Fees Ledger* sheet: per family, the term's fees after discoun
 1. A parent sends a receipt (picture or PDF) or a message such as "I have paid 50k" to the school's WhatsApp number (Evolution API instance **uniquestar**).
 2. Gemini reads it: amount, date, method, reference, payer, and whether the money went to the school's account. The family is matched by WhatsApp number, then by surname. Possible duplicates are flagged.
 3. Clear cases go straight to the **proprietress on WhatsApp** with a summary and a link. Anything unsure waits under *Finance → WhatsApp payments* for the office to choose the family / fix the amount and press *Send to the proprietress*.
-4. The link (`#/confirm/<token>`, no login, valid 14 days) shows the receipt, the balance before and after, and the **parent's confirmation message** built from the template in the fees skill. She can edit it, then **Confirm payment and send**: the payment is recorded and the message goes to the parent from the school number. Or *This money has not come in*.
+4. The link (`#/confirm/<token>`, no login, valid 14 days) shows the receipt, the split, the balance before and after, and the **parent's confirmation message** built from the template. She can edit it, then **Confirm payment and send**: the payment is recorded as confirmed and the message goes from the school number to **both parents, one after the other** (the parent who sent the receipt first; each greeting uses their own name, e.g. *Good day, Mrs. Eyen.*). Or *This money has not come in*.
 
-Payments recorded at the office can be sent to her the same way (*Send to proprietress to approve*). An admin can also confirm in the app.
+When a parent sends a receipt and *auto thank-you* is on, they get a short reply after a pause (30–110 seconds, *Finance → Settings*; once per batch of receipts): *Thank you … We have received your payment details. We will make confirmation and update our record.*
+
+Payments recorded at the office can be sent to her the same way (*Send to proprietress to approve*). A super admin can also confirm in the app.
 
 ## Parent messages
 
 A growing library of message types (fees packet, fees breakdown, payment confirmation, reminder, end of year, general, and any new type staff add). Each has a body with `{{placeholders}}` (a line whose placeholder is empty is left out), optional attachments (the family's fees breakdown PDF, or files from *School PDFs*, optionally only for JSS 3 / SS 3), and optionally a **skill**: instructions Gemini follows to personalise each family's message. *＋ New message type* can be drafted by Gemini from a sentence.
 
-**Send** → choose who (everyone, owing, owe last term, below 60%, a class, or picked families; main parent or both) → review and edit every draft → send a sample to the proprietress → send. Messages go one at a time through Evolution API and are logged under *History*.
+**Send** → choose who (everyone, owing, owe last term, below 60%, a class, or picked families; both parents by default, or the main parent only) → review and edit every draft → send a sample to the proprietress → send. Messages go one at a time through Evolution API and are logged under *History*.
 
 ## Letters & documents
 
@@ -55,6 +62,8 @@ A growing library of message types (fees packet, fees breakdown, payment confirm
 
 * **Letter** — free text on the letterhead (or drafted by Gemini).
 * **Transfer certificate** — pick the child: name, sex, date of birth (also written in words), parents, reg. no., class, next class and the fees position fill in; add admission date, reason for leaving, conduct and remarks. Numbered TC/<year>/<nnn> (never reused), framed, with the crest watermark of the result sheets, the passport photo, and signature lines for the class/form teacher and the proprietress plus a place for the school stamp.
+
+Documents save by themselves when sent. A sent document shows *Sent ✓* with when and to whom, and every PDF that goes out on WhatsApp keeps a copy in the private `finance` bucket (`sent/…`). Only a super admin can delete a document or those copies.
 
 New templates go in `app/src/lib/docTemplates.js`. *School PDFs* holds files to attach to messages (newsletter, fee schedules…).
 

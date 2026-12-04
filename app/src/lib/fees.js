@@ -49,6 +49,23 @@ export function familyBill({ children = [], rates = {}, bill = {}, paid = 0 }) {
   };
 }
 
+/**
+ * The fee schedule's discount for the number of children at the school (as in the Fees Ledger):
+ *   3 children: ₦10,000 a term · 4 children: half the 4th child's tuition · 5 children: the 5th child's tuition.
+ * @param lines familyBill().lines, in child order
+ */
+export const THREE_CHILD_DISCOUNT = 10000;
+export function scheduleDiscount(lines) {
+  const n = lines.length;
+  const tuition = (i) => num(lines[i]?.tuition);
+  let amount = 0;
+  let reason = '';
+  if (n >= 5) { amount = tuition(4); reason = "5 children: the 5th child's tuition is free"; }
+  else if (n === 4) { amount = money(tuition(3) / 2); reason = "4 children: half of the 4th child's tuition"; }
+  else if (n === 3) { amount = THREE_CHILD_DISCOUNT; reason = '3 children: ₦10,000 a term'; }
+  return { children: n, amount, reason };
+}
+
 /** Who to chase first: last term's money, then families far below 60%, then the rest. */
 export function followUpOrder(rows, today = new Date()) {
   const score = (r) => {

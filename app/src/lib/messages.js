@@ -30,8 +30,21 @@ export const PLACEHOLDERS = {
   accountant_phone: "Accountant's number",
   bank_name: 'Bank', bank_account: 'Account number', account_name: 'Account name',
   amount: 'Payment amount (payment confirmation)',
+  payment_description: 'e.g. "school fees payment of ₦348,000", with uniform, lesson or books parts listed (payment confirmation)',
+  cleared_sentence: '"Thank you for clearing your first-term balance." when this payment clears it (payment confirmation)',
   balance_paragraph: 'Balance sentence after a payment (payment confirmation)',
+  commitment_sentence: 'Encouragement to pay the rest before resumption; left out when fully paid (payment confirmation)',
 };
+
+/** What a payment was for. Only school fees count towards the fees balance. */
+export const PURPOSES = {
+  school_fees: 'School fees', uniform: 'Uniform', lesson: 'Lesson fee', books: 'Books', other: 'Other',
+};
+/** "uniform ₦22,000" or the description for "other". */
+export function itemLabel(it) {
+  const what = it.purpose === 'other' ? (it.description || 'other bills') : (PURPOSES[it.purpose] || it.purpose).toLowerCase();
+  return it.purpose !== 'other' && it.description ? `${what} (${it.description})` : what;
+}
 
 export const naira = (n) => '₦' + Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 2 });
 const nz = (n) => (Number(n) ? naira(n) : ''); // zero -> left out
@@ -42,24 +55,41 @@ export function longDate(d) {
   return date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
-/** Fill a template. Multi-line values expand in place; lines with an empty placeholder go. */
+/**
+ * Fill a template. Multi-line values expand in place; lines with an empty placeholder go.
+ * {{name?}} is optional: when empty it is simply left out and the line stays.
+ */
 export function renderTemplate(body, vars) {
   const out = [];
   for (const line of String(body || '').split('\n')) {
     let empty = false;
-    const filled = line.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k) => {
+    let optional = false;
+    const filled = line.replace(/\{\{\s*(\w+)\s*(\?)?\s*\}\}/g, (_, k, opt) => {
       const v = vars[k];
-      if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) { empty = true; return ''; }
+      if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) {
+        if (opt) optional = true; else empty = true;
+        return '';
+      }
       return Array.isArray(v) ? v.join('\n') : String(v);
     });
-    if (!empty) out.push(filled);
+    if (!empty) out.push(optional ? filled.replace(/ {2,}/g, ' ').replace(/ +([.,])/g, '$1') : filled);
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+/**
+ * The same message for the other parent: "Mrs. Eyen" in the greeting becomes "Mr. Eyen".
+ * @param from who the text was written for ('mother', 'father' or null)
+ */
+export function forRecipient(text, family, from, to) {
+  const a = parentName(family, from);
+  const b = parentName(family, to);
+  return a === b ? text : String(text).replace(a, b);
+}
+
 /** Placeholders a template uses that this app does not know. */
 export function unknownPlaceholders(body) {
-  const used = [...String(body || '').matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]);
+  const used = [...String(body || '').matchAll(/\{\{\s*(\w+)\s*\??\s*\}\}/g)].map((m) => m[1]);
   return [...new Set(used.filter((k) => !(k in PLACEHOLDERS)))];
 }
 
@@ -116,24 +146,49 @@ export function familyVars({ family, to, children = [], calc, term, previousTerm
 
 /**
  * Extra values for the payment confirmation, worked out from the figures after the payment.
- * @param after  familyBill() including this payment
- * @param before familyBill() without it
+ * @param amount      everything the parent paid (school fees + items)
+ * @param items       parts that are not school fees: [{ purpose, amount, description }]
+ * @param after       familyBill() including this payment's school fees part
+ * @param before      familyBill() without it
+ * @param feesTermIsCurrent false when the fees are for the coming term (end-of-term payments)
  */
-export function paymentVars(base, { amount, after, before, payoffDate, carryForward, nextTerm }) {
+export function paymentVars(base, { amount, items = [], after, before, payoffDate, carryForward, nextTerm, feesTermIsCurrent = true }) {
   const due = longDate(payoffDate) || base.payoff_date;
+  const others = items.filter((i) => Number(i.amount) > 0);
+  const fees = Math.max(0, Number(amount) - others.reduce((a, i) => a + Number(i.amount), 0));
+  const parts = [...(fees > 0 ? [{ label: 'school fees', amount: fees }] : []), ...others.map((i) => ({ label: itemLabel(i), amount: i.amount }))];
+  const description = parts.length === 1
+    ? `${parts[0].label} payment of ${naira(parts[0].amount)}`
+    : `payment of ${naira(amount)} (${joinAnd(parts.map((p) => `${p.label} ${naira(p.amount)}`))})`;
+
+  const prevWord = base.previous_term ? base.previous_term.toLowerCase().replace(/ /g, '-') : '';
+  const cleared = fees > 0 && before && before.outstandingLeft > 0 && after.outstandingLeft === 0 && prevWord;
+  const whose = feesTermIsCurrent ? "this term's fees" : "next term's fees";
   let para;
   if (after.balance <= 0) {
-    para = `Your ${base.term_name ? `${base.term_name} ` : ''}school fees are now fully paid. Thank you.`;
+    para = `We have updated our records. Your ${base.term_name ? `${base.term_name} ` : ''}school fees are now fully paid.`;
   } else if (carryForward) {
-    para = `Thank you for clearing your ${base.previous_term || 'last term'} balance. We have moved the remaining balance of ${naira(after.balance)} to your ${nextTerm || base.term_name || 'next term'} fees. Please pay the balance before resumption on ${base.resumption_date || due}.`;
-  } else if (before && before.outstandingLeft > 0 && after.outstandingLeft === 0 && base.previous_term) {
-    para = `Thank you for clearing your ${base.previous_term} balance. Your updated balance is ${naira(after.balance)}. Please clear this balance by ${due}.`;
+    para = `We have updated our records and moved your remaining balance to ${nextTerm || "next term"}'s fees. Your outstanding balance is *${naira(after.balance)}.*`;
+  } else if (after.outstandingLeft > 0 && base.previous_term) {
+    para = `We have updated our records. Your outstanding balance is *${naira(after.balance)}*, which includes ${naira(after.outstandingLeft)} still owed from ${base.previous_term}.`;
+  } else if (cleared || !feesTermIsCurrent) {
+    para = `We have updated our records to reflect your balance of ${whose}. Your outstanding balance is *${naira(after.balance)}.*`;
   } else {
-    para = `Your updated balance is ${naira(after.balance)}.${due ? ` Please clear this balance by ${due}.` : ''}`;
+    para = `We have updated our records. Your outstanding balance is *${naira(after.balance)}.*`;
+  }
+  let commitment = '';
+  if (after.balance > 0) {
+    if (!feesTermIsCurrent && base.resumption_date) {
+      commitment = `As we prepare for the new term, we kindly encourage you to make payment commitments ahead of resumption on ${base.resumption_date}.`;
+    } else if (due) {
+      commitment = `We kindly encourage you to clear the balance by ${due}.`;
+    }
   }
   return {
-    ...base, amount: naira(amount), balance: naira(Math.max(0, after.balance)), outstanding_left: nz(after.outstandingLeft),
-    paid: nz(after.paid), payoff_date: due, balance_paragraph: para,
+    ...base, amount: naira(amount), payment_description: description,
+    cleared_sentence: cleared ? `Thank you for clearing your ${prevWord} balance. ` : '',
+    balance: naira(Math.max(0, after.balance)), outstanding_left: nz(after.outstandingLeft),
+    paid: nz(after.paid), payoff_date: due, balance_paragraph: para, commitment_sentence: commitment,
   };
 }
 
@@ -142,10 +197,10 @@ function joinAnd(list) {
   return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
 }
 
-/** The family's WhatsApp numbers to send to. */
+/** The family's WhatsApp numbers to send to: 'main', 'father' or 'both' (mother, then father). */
 export function recipients(family, who = 'main') {
   const m = family?.mother_phone; const f = family?.father_phone;
-  if (who === 'both') return [m && { phone: m, to: 'mother' }, f && f !== m && { phone: f, to: 'father' }].filter(Boolean);
+  if (who === 'both') return [m && { phone: m, to: 'mother' }, f && intlPhone(f) !== intlPhone(m) && { phone: f, to: 'father' }].filter(Boolean);
   if (who === 'father') return f ? [{ phone: f, to: 'father' }] : m ? [{ phone: m, to: 'mother' }] : [];
   return m ? [{ phone: m, to: 'mother' }] : f ? [{ phone: f, to: 'father' }] : [];
 }

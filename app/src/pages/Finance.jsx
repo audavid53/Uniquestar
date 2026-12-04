@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { supabase, fullName, waLink } from '../supabase.js';
-import { RESUME_PCT, ago, followUpOrder } from '../lib/fees.js';
-import { familyVars, naira, recipients, renderTemplate, titleCase } from '../lib/messages.js';
+import { RESUME_PCT, ago, followUpOrder, scheduleDiscount } from '../lib/fees.js';
+import { PURPOSES, familyVars, forRecipient, itemLabel, naira, recipients, renderTemplate, titleCase } from '../lib/messages.js';
 import { billFor, childrenOf, feesTermId, loadSettings, termWord, useFinance, wa } from '../lib/financeData.js';
 import { blobToBase64, feesBreakdownPdf, makePdf } from '../lib/pdf.js';
 import { saveBlob } from '../lib/docx.js';
@@ -183,8 +183,10 @@ export function Sheet({ title, onClose, children, wide }) {
 
 // ------------------------------------------------------------------ one family
 function Family({ ctx, data, settings, row, onClose, onChanged }) {
-  const { notify, session, isAdmin } = ctx;
+  const { notify, session, isSuper } = ctx;
   const [payments, setPayments] = useState([]);
+  const [items, setItems] = useState([]); // parts of the amount that are not school fees
+  const [editing, setEditing] = useState(null);
   const [history, setHistory] = useState([]);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('Transfer');
@@ -201,7 +203,7 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
   async function loadMore() {
     const [p, m, n] = await Promise.all([
       supabase.from('payments').select('*').eq('family_id', row.family_id).eq('term_id', row.term_id).order('paid_on'),
-      supabase.from('wa_messages').select('id, created_at, direction, kind, body, file_name, status, error').eq('family_id', row.family_id).order('created_at', { ascending: false }).limit(30),
+      supabase.from('wa_messages').select('id, created_at, direction, kind, body, file_name, file_path, status, error').eq('family_id', row.family_id).order('created_at', { ascending: false }).limit(30),
       supabase.from('fee_followups').select('*').eq('family_id', row.family_id).order('created_at', { ascending: false }).limit(30),
     ]);
     setPayments(p.data || []);
@@ -210,27 +212,36 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
   }
   useEffect(() => { loadMore(); }, [row.family_id, row.paid]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const split = splitOf(amount, items);
   async function record() {
     const amt = Number(amount);
     if (!(amt > 0)) return notify('Type the amount paid.');
+    if (split.fees < 0) return notify('The uniform, lesson and other parts add up to more than the amount paid.');
+    if (split.items.some((i) => i.purpose === 'other' && !i.description)) return notify('Say what the “other” part is for.');
     setBusy('Saving…');
-    const { data: pay, error } = await supabase.from('payments').insert({
-      family_id: row.family_id, term_id: row.term_id, amount: amt, paid_on: paidOn, method, reference: reference || null, recorded_by: session.user.id,
-    }).select('*').single();
+    const group = crypto.randomUUID();
+    const base = { family_id: row.family_id, term_id: row.term_id, paid_on: paidOn, method, reference: reference || null, recorded_by: session.user.id, group_id: group };
+    const rows = [
+      ...(split.fees > 0 ? [{ ...base, amount: split.fees, purpose: 'school_fees' }] : []),
+      ...split.items.map((i) => ({ ...base, amount: i.amount, purpose: i.purpose, description: i.description || null })),
+    ];
+    const { data: saved, error } = await supabase.from('payments').insert(rows).select('*');
     setBusy('');
     if (error) return notify(error.message);
-    notify(`${naira(amt)} ${method.toLowerCase()} recorded for ${row.surname}.`);
-    setAmount(''); setReference('');
-    setJustPaid(pay);
+    notify(`${naira(amt)} ${method.toLowerCase()} recorded for ${row.surname}${split.items.length ? ` (${split.items.map(itemLabel).join(', ')} included)` : ''}.`);
+    setAmount(''); setReference(''); setItems([]);
+    setJustPaid(groupOf(saved));
     onChanged();
   }
-  /** The parent's confirmation goes through the proprietress first (or an admin confirms here). */
-  async function confirmation(pay, now) {
+  /** The parent's confirmation goes through the proprietress first (or a super admin confirms here). */
+  async function confirmation(g, now) {
     setBusy('Preparing…');
     try {
+      const fee = g.rows.find((p) => p.purpose === 'school_fees') || g.rows[0];
       const { data: claim, error } = await supabase.from('payment_claims').insert({
-        source: 'office', family_id: row.family_id, term_id: row.term_id, amount: pay.amount, paid_on: pay.paid_on, method: pay.method,
-        reference: pay.reference, payment_id: pay.id, created_by: session.user.id, status: 'new',
+        source: 'office', family_id: row.family_id, term_id: row.term_id, amount: g.total, paid_on: fee.paid_on, method: fee.method,
+        reference: fee.reference, payment_id: fee.id, group_id: fee.group_id || null, created_by: session.user.id, status: 'new',
+        items: g.rows.filter((p) => p.purpose !== 'school_fees').map((p) => ({ purpose: p.purpose, amount: Number(p.amount), description: p.description })),
       }).select('id').single();
       if (error) throw error;
       if (now) setConfirming(claim.id);
@@ -240,11 +251,13 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
     setBusy('');
   }
   async function undo(p) {
-    if (!window.confirm(`Delete the payment of ${naira(p.amount)} on ${new Date(p.paid_on).toLocaleDateString('en-GB')}?`)) return;
-    const { error } = await supabase.from('payments').delete().eq('id', p.id);
+    if (!window.confirm(`Delete the ${PURPOSES[p.purpose]?.toLowerCase() || ''} payment of ${naira(p.amount)} on ${new Date(p.paid_on).toLocaleDateString('en-GB')}?`)) return;
+    const { data: gone, error } = await supabase.from('payments').delete().eq('id', p.id).select('id');
     if (error) return notify(error.message);
+    if (!gone?.length) return notify('This payment is confirmed. Only a super admin can delete it.');
     onChanged();
   }
+  const groups = groupPayments(payments);
 
   return (
     <Sheet title={`${row.surname} family`} onClose={onClose}>
@@ -269,14 +282,15 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
         <>
           {justPaid && (
             <div className="card pad">
-              <b>Saved {naira(justPaid.amount)} ✓</b>
-              <p className="note" style={{ textAlign: 'left' }}>Send the parent a confirmation? It goes to {settings.proprietress_name || 'the proprietress'} first to approve.</p>
+              <b>Saved {naira(justPaid.total)} ✓</b>{justPaid.rows.length > 1 && <span className="muted"> · {justPaid.rows.map((p) => `${PURPOSES[p.purpose]} ${naira(p.amount)}`).join(' · ')}</span>}
+              <p className="note" style={{ textAlign: 'left' }}>Send the parents a confirmation? It goes to {settings.proprietress_name || 'the proprietress'} first to approve, then to both parents.</p>
               <button className="btn btn-primary" disabled={!!busy} onClick={() => confirmation(justPaid, false)}>{busy || `Send to ${settings.proprietress_name || 'the proprietress'} to approve`}</button>
-              {isAdmin && <button className="btn btn-soft" style={{ marginTop: 8 }} disabled={!!busy} onClick={() => confirmation(justPaid, true)}>I am approving — preview and send now</button>}
+              {isSuper && <button className="btn btn-soft" style={{ marginTop: 8 }} disabled={!!busy} onClick={() => confirmation(justPaid, true)}>I am approving — preview and send now</button>}
               <p className="note"><button className="link" onClick={() => setJustPaid(null)}>Not now</button></p>
             </div>
           )}
-          <label className="field"><span>Amount paid (₦)</span><input className="big-amount" inputMode="numeric" value={amount ? Number(amount).toLocaleString('en-NG') : ''} onChange={(e) => setAmount(e.target.value.replace(/[^\d]/g, ''))} placeholder="0" /></label>
+          <label className="field"><span>Amount received (₦)</span><input className="big-amount" inputMode="numeric" value={amount ? Number(amount).toLocaleString('en-NG') : ''} onChange={(e) => setAmount(e.target.value.replace(/[^\d]/g, ''))} placeholder="0" /></label>
+          <SplitEditor total={amount} items={items} onChange={setItems} />
           <div className="choice" style={{ marginBottom: 16 }}>
             {['Transfer', 'Cash', 'POS'].map((m) => <button key={m} className={method === m ? 'on' : ''} onClick={() => setMethod(m)}>{m === 'Cash' ? '💵 Cash' : m === 'Transfer' ? '🏦 Transfer' : '💳 POS'}</button>)}
           </div>
@@ -284,35 +298,130 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
             <label className="field"><span>Date</span><input type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} /></label>
             <label className="field"><span>{method === 'Cash' ? 'Receipt no. (optional)' : 'Reference (optional)'}</span><input value={reference} onChange={(e) => setReference(e.target.value)} /></label>
           </div>
-          {Number(amount) > 0 && <p className="note" style={{ marginTop: -8, marginBottom: 12 }}>New balance: <b>{naira(Math.max(0, calc.balance - Number(amount)))}</b>{calc.outstandingLeft > 0 && Number(amount) >= calc.outstandingLeft ? ` · clears ${termWord(data.previousTerm)}` : ''}</p>}
+          {split.fees > 0 && <p className="note" style={{ marginTop: -8, marginBottom: 12 }}>New school fees balance: <b>{naira(Math.max(0, calc.balance - split.fees))}</b>{calc.outstandingLeft > 0 && split.fees >= calc.outstandingLeft ? ` · clears ${termWord(data.previousTerm)}` : ''}</p>}
           <button className="btn btn-primary" disabled={!!busy} onClick={record}>{busy || 'Save payment'}</button>
 
-          <div className="section-title">Payments this term</div>
-          {payments.length === 0 && <p className="note" style={{ textAlign: 'left' }}>No payment yet.</p>}
-          <table className="mini-table"><tbody>
-            {payments.map((p) => (
-              <tr key={p.id}>
-                <td>{new Date(p.paid_on).toLocaleDateString('en-GB')} · {p.method || ''}{p.source === 'whatsapp' ? ' · 📥' : ''}{p.reference ? <small className="muted"> · {p.reference}</small> : null}</td>
-                <td style={{ width: 'auto' }}><b>{naira(p.amount)}</b></td>
-                <td style={{ width: 70 }}>
-                  <button className="link" title="Send confirmation" onClick={() => confirmation(p, false)} aria-label="Send confirmation">✉</button>
-                  <button className="link danger" style={{ marginLeft: 10 }} onClick={() => undo(p)} aria-label="Delete payment">✕</button>
-                </td>
-              </tr>
+          <div className="section-title">Money received this term</div>
+          {groups.length === 0 && <p className="note" style={{ textAlign: 'left' }}>No payment yet.</p>}
+          <div className="card">
+            {groups.map((g) => (
+              <div key={g.key} className="pay-group">
+                <div className="pay-head">
+                  <span>{new Date(g.rows[0].paid_on).toLocaleDateString('en-GB')} · {g.rows[0].method || ''}{g.rows[0].source === 'whatsapp' ? ' · 📥' : ''}{g.rows[0].reference ? <small className="muted"> · {g.rows[0].reference}</small> : null}</span>
+                  <b>{naira(g.total)}</b>
+                  {g.confirmed ? <span className="tag ok" title="Confirmed by the proprietress">🔒 Confirmed</span>
+                    : <button className="link" title="Send confirmation" onClick={() => confirmation(g, false)} aria-label="Send confirmation">✉ Confirm</button>}
+                </div>
+                {g.rows.map((p) => (
+                  <div key={p.id} className="pay-line">
+                    <span className={`tag ${p.purpose === 'school_fees' ? '' : 'warn'}`}>{PURPOSES[p.purpose] || p.purpose}</span>
+                    <span className="muted">{p.description || ''}</span>
+                    <span>{naira(p.amount)}</span>
+                    {(!p.confirmed || isSuper) && (
+                      <span className="acts">
+                        <button className="link" onClick={() => setEditing(p)} aria-label="Change payment">✎</button>
+                        <button className="link danger" onClick={() => undo(p)} aria-label="Delete payment">✕</button>
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
             ))}
-          </tbody></table>
+          </div>
+          {groups.some((g) => g.confirmed) && !isSuper && <p className="note">Confirmed payments can only be changed by a super admin.</p>}
         </>
       )}
       {tab === 'remind' && <Reminder ctx={ctx} data={data} settings={settings} row={row} family={family} calc={calc} onSent={loadMore} />}
       {tab === 'breakdown' && <Breakdown ctx={ctx} data={data} settings={settings} row={row} family={family} calc={calc} onSent={loadMore} />}
       {tab === 'history' && <History ctx={ctx} row={row} history={history} onAdded={() => { loadMore(); onChanged(); }} />}
-      {tab === 'bill' && <BillAndContacts ctx={ctx} row={row} family={family} onChanged={onChanged} />}
+      {tab === 'bill' && <BillAndContacts ctx={ctx} data={data} row={row} family={family} onChanged={onChanged} />}
 
       {confirming && (
         <Sheet title="Confirm payment" onClose={() => setConfirming(null)}>
           <ConfirmPayment claimId={confirming} onDone={() => { loadMore(); onChanged(); }} />
         </Sheet>
       )}
+      {editing && <EditPayment ctx={ctx} payment={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); loadMore(); onChanged(); }} />}
+    </Sheet>
+  );
+}
+
+// ------------------------------------------------------------------ split payments
+const EXTRA = ['uniform', 'lesson', 'books', 'other'];
+
+/** The school fees part is whatever is left after the other parts. */
+export function splitOf(total, items) {
+  const clean = items.map((i) => ({ ...i, amount: Number(i.amount) || 0, description: (i.description || '').trim() })).filter((i) => i.amount > 0);
+  return { items: clean, fees: (Number(total) || 0) - clean.reduce((a, i) => a + i.amount, 0) };
+}
+
+/** Rows of one amount the parent paid (same group_id), with their total. */
+function groupOf(rows) {
+  return { key: rows[0]?.group_id || rows[0]?.id, rows, total: rows.reduce((a, p) => a + Number(p.amount), 0), confirmed: rows.some((p) => p.confirmed) };
+}
+function groupPayments(payments) {
+  const by = new Map();
+  for (const p of payments) { const k = p.group_id || p.id; if (!by.has(k)) by.set(k, []); by.get(k).push(p); }
+  return [...by.values()].map(groupOf);
+}
+
+/** "Part of it is for…": uniform, lesson fee, books or anything else; the rest is school fees. */
+export function SplitEditor({ total, items, onChange, disabled }) {
+  const { fees } = splitOf(total, items);
+  const set = (i, k, v) => onChange(items.map((it, j) => (j === i ? { ...it, [k]: v } : it)));
+  return (
+    <div className="split">
+      <div className="split-head">Part of it for something else? <span className="muted">The rest counts as school fees.</span></div>
+      <div className="chips">
+        {EXTRA.map((p) => <button key={p} type="button" className="chip" disabled={disabled} onClick={() => onChange([...items, { purpose: p, amount: '', description: '' }])}>＋ {PURPOSES[p]}</button>)}
+      </div>
+      {items.map((it, i) => (
+        <div key={i} className="split-row">
+          <b>{PURPOSES[it.purpose]}</b>
+          <input disabled={disabled} placeholder={it.purpose === 'other' ? 'What for? e.g. excursion' : 'Note (optional)'} value={it.description || ''} onChange={(e) => set(i, 'description', e.target.value)} aria-label={`${PURPOSES[it.purpose]} note`} />
+          <input disabled={disabled} inputMode="numeric" placeholder="₦" value={it.amount ? Number(it.amount).toLocaleString('en-NG') : ''} onChange={(e) => set(i, 'amount', e.target.value.replace(/[^\d]/g, ''))} aria-label={`${PURPOSES[it.purpose]} amount`} />
+          {!disabled && <button type="button" className="link danger" onClick={() => onChange(items.filter((_, j) => j !== i))} aria-label="Remove">✕</button>}
+        </div>
+      ))}
+      {items.length > 0 && Number(total) > 0 && (
+        <p className={`note ${fees < 0 ? 'bad-text' : ''}`} style={{ textAlign: 'left', margin: '4px 0 0' }}>
+          {fees < 0 ? `The parts add up to ${naira(-fees)} more than the amount received.` : <>School fees: <b>{naira(fees)}</b></>}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Change one payment line. Confirmed payments reach this only for a super admin (the database checks too). */
+function EditPayment({ ctx, payment, onClose, onSaved }) {
+  const { notify } = ctx;
+  const [p, setP] = useState({ ...payment, amount: String(Math.round(payment.amount)), description: payment.description || '', reference: payment.reference || '' });
+  const set = (k) => (e) => setP({ ...p, [k]: e.target.value });
+  async function save() {
+    if (!(Number(p.amount) > 0)) return notify('Type the amount.');
+    if (p.purpose === 'other' && !p.description.trim()) return notify('Say what it is for.');
+    const { data, error } = await supabase.from('payments').update({
+      amount: Number(p.amount), paid_on: p.paid_on, method: p.method, purpose: p.purpose, description: p.description.trim() || null, reference: p.reference || null,
+    }).eq('id', p.id).select('id');
+    if (error) return notify(error.message);
+    if (!data?.length) return notify('This payment is confirmed. Only a super admin can change it.');
+    notify('Payment changed ✓');
+    onSaved();
+  }
+  return (
+    <Sheet title="Change payment" onClose={onClose}>
+      {payment.confirmed && <div className="banner warn">🔒 This payment was confirmed to the parent. Change it only to correct a mistake.</div>}
+      <div className="two">
+        <label className="field"><span>Amount (₦)</span><input inputMode="numeric" value={p.amount} onChange={(e) => setP({ ...p, amount: e.target.value.replace(/[^\d]/g, '') })} /></label>
+        <label className="field"><span>Date</span><input type="date" value={p.paid_on} onChange={set('paid_on')} /></label>
+      </div>
+      <label className="field"><span>For</span><select value={p.purpose} onChange={set('purpose')}>{Object.entries(PURPOSES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+      <label className="field"><span>{p.purpose === 'other' ? 'What for?' : 'Note (optional)'}</span><input value={p.description} onChange={set('description')} /></label>
+      <div className="choice" style={{ marginBottom: 14 }}>
+        {['Transfer', 'Cash', 'POS'].map((m) => <button key={m} className={p.method === m ? 'on' : ''} onClick={() => setP({ ...p, method: m })}>{m}</button>)}
+      </div>
+      <label className="field"><span>Reference</span><input value={p.reference} onChange={set('reference')} /></label>
+      <button className="btn btn-primary" onClick={save}>Save</button>
     </Sheet>
   );
 }
@@ -326,7 +435,7 @@ function useTemplate(key) {
 function Reminder({ ctx, data, settings, row, family, calc, onSent }) {
   const { notify } = ctx;
   const tpl = useTemplate('fees_reminder');
-  const [who, setWho] = useState('main');
+  const [who, setWho] = useState(recipients(family, 'both').length > 1 ? 'both' : 'main');
   const [text, setText] = useState(null);
   const [busy, setBusy] = useState('');
   const to = recipients(family, who);
@@ -338,8 +447,9 @@ function Reminder({ ctx, data, settings, row, family, calc, onSent }) {
   async function send() {
     setBusy('Sending…');
     try {
-      for (const r of to) await wa({ action: 'send', phone: r.phone, text: message, family_id: row.family_id, kind: 'reminder' });
-      notify(`Reminder sent on WhatsApp ✓`);
+      // one after the other; the second parent's greeting uses their own name
+      for (const r of to) await wa({ action: 'send', phone: r.phone, text: forRecipient(message, family, to[0].to, r.to), family_id: row.family_id, kind: 'reminder' });
+      notify(`Reminder sent on WhatsApp to ${to.map((r) => familyVars({ family, to: r.to }).parent_name).join(' and ')} ✓`);
       onSent();
     } catch (e) { notify(e.message); }
     setBusy('');
@@ -348,7 +458,7 @@ function Reminder({ ctx, data, settings, row, family, calc, onSent }) {
   return (
     <>
       <div className="choice" style={{ marginBottom: 12 }}>
-        {[['main', family.mother_phone ? 'Mother' : 'Father'], ['both', 'Both parents']].map(([k, l]) => <button key={k} className={who === k ? 'on' : ''} onClick={() => setWho(k)} disabled={k === 'both' && !(family.mother_phone && family.father_phone)}>{l}</button>)}
+        {[['both', 'Both parents'], ['main', family.mother_phone ? 'Mother only' : 'Father only']].map(([k, l]) => <button key={k} className={who === k ? 'on' : ''} onClick={() => setWho(k)} disabled={k === 'both' && !(family.mother_phone && family.father_phone)}>{l}</button>)}
       </div>
       <textarea className="wa-edit" value={message} onChange={(e) => setText(e.target.value)} rows={Math.min(20, message.split('\n').length + 2)} />
       <button className="btn btn-primary" style={{ marginTop: 12 }} disabled={!!busy} onClick={send}>{busy || `Send from the school's WhatsApp`}</button>
@@ -360,11 +470,11 @@ function Reminder({ ctx, data, settings, row, family, calc, onSent }) {
 function Breakdown({ ctx, data, settings, row, family, calc, onSent }) {
   const { notify } = ctx;
   const [busy, setBusy] = useState('');
-  const to = recipients(family);
+  const to = recipients(family, 'both');
   async function pdf() {
     return feesBreakdownPdf({
       parentName: familyVars({ family, to: null }).parent_name, term: { word: termWord(data.term), session: data.term.session },
-      calc, settings, previousTerm: termWord(data.previousTerm),
+      calc, settings, previousTerm: termWord(data.previousTerm), children: childrenOf(data, row.family_id),
     });
   }
   const fileName = `Fees breakdown - ${row.surname} - ${termWord(data.term)} ${data.term.session}`.replace(/\//g, '-');
@@ -377,16 +487,19 @@ function Breakdown({ ctx, data, settings, row, family, calc, onSent }) {
     setBusy('Sending…');
     try {
       const base64 = await blobToBase64(await pdf());
-      await wa({ action: 'send', phone: to[0].phone, family_id: row.family_id, kind: 'document',
-        text: `Dear ${familyVars({ family, to: to[0].to }).parent_name}, please find attached your personal school fees breakdown for ${termWord(data.term)}, ${data.term.session} session.`,
-        attachments: [{ base64, fileName: `${fileName}.pdf`, mimetype: 'application/pdf' }] });
-      notify('Breakdown sent ✓');
+      for (const r of to) {
+        await wa({ action: 'send', phone: r.phone, family_id: row.family_id, kind: 'document',
+          text: `Dear ${familyVars({ family, to: r.to }).parent_name}, please find attached your personal school fees breakdown for ${termWord(data.term)}, ${data.term.session} session.`,
+          attachments: [{ base64, fileName: `${fileName}.pdf`, mimetype: 'application/pdf' }] });
+      }
+      notify(`Breakdown sent to ${to.length > 1 ? 'both parents' : familyVars({ family, to: to[0].to }).parent_name} ✓`);
       onSent();
     } catch (e) { notify(e.message); }
     setBusy('');
   }
   return (
     <>
+      <p className="hello" style={{ margin: '0 0 6px' }}>Number of children: <b>{calc.lines.length}</b> (from the class lists)</p>
       <table className="mini-table"><tbody>
         {calc.lines.map((l) => <tr key={l.label}><td>{l.label} <b>({l.className})</b>{l.combined ? ' · 2nd & 3rd term' : ''}</td><td style={{ width: 'auto' }}>{l.fee === null ? 'no rate' : naira(l.fee)}</td></tr>)}
         <tr><td><i>Total scheduled fees</i></td><td style={{ width: 'auto' }}>{naira(calc.scheduled)}</td></tr>
@@ -399,7 +512,7 @@ function Breakdown({ ctx, data, settings, row, family, calc, onSent }) {
       </tbody></table>
       {calc.adjustment !== 0 && <p className="note">The ledger total differs from the class rates, so the PDF shows an approved adjustment of {naira(calc.adjustment)}. Check it before sending.</p>}
       <button className="btn btn-soft" style={{ marginTop: 14 }} disabled={!!busy} onClick={download}>{busy || '⬇ Download PDF'}</button>
-      {to.length > 0 && <button className="btn btn-primary" style={{ marginTop: 10 }} disabled={!!busy} onClick={send}>Send PDF on WhatsApp</button>}
+      {to.length > 0 && <button className="btn btn-primary" style={{ marginTop: 10 }} disabled={!!busy} onClick={send}>Send PDF on WhatsApp{to.length > 1 ? ' to both parents' : ''}</button>}
     </>
   );
 }
@@ -436,17 +549,26 @@ function History({ ctx, row, history, onAdded }) {
               h.type === 'note' ? 'Note' : h.direction === 'in' ? 'From parent' : KIND[h.kind] || 'Sent'}{h.status === 'failed' ? ' · ❌ not sent' : ''}</small>
             {h.type === 'note'
               ? <div>{h.note}{h.promised_on && <b> · promised {naira(h.promised_amount || 0) !== '₦0' ? `${naira(h.promised_amount)} ` : ''}by {new Date(h.promised_on).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</b>}</div>
-              : <div className="clip">{h.file_name ? `📎 ${h.file_name} ` : ''}{h.body}</div>}
+              : <div className="clip">{h.file_name ? (h.file_path
+                ? <button className="link" onClick={() => openFinanceFile(h.file_path, notify)}>📎 {h.file_name}</button> : `📎 ${h.file_name} `) : ''} {h.body}</div>}
           </div>
         ))}
       </div>
     </>
   );
 }
+export async function openFinanceFile(path, notify) {
+  const { data, error } = await supabase.storage.from('finance').createSignedUrl(path, 600);
+  if (error) return notify(error.message);
+  window.open(data.signedUrl, '_blank', 'noopener');
+}
 const KIND = { reminder: 'Reminder', campaign: 'Message', document: 'Document', payment_confirmation: 'Payment confirmed', ack: 'Receipt thanks', approval_request: 'To proprietress' };
 
-function BillAndContacts({ ctx, row, family, onChanged }) {
+function BillAndContacts({ ctx, data, row, family, onChanged }) {
   const { notify } = ctx;
+  const calc = billFor(data, row);
+  const auto = scheduleDiscount(calc.lines);
+  const autoFees = calc.ratesKnown ? Math.max(0, calc.lines.reduce((a, l) => a + Number(l.fee || 0), 0) - auto.amount) : null;
   const [bill, setBill] = useState({ fees_after_discount: row.fees_after_discount, discount: row.discount, brought_forward: row.brought_forward });
   const [fam, setFam] = useState({ mother_phone: family.mother_phone || '', father_phone: family.father_phone || '', mother_name: family.mother_name || '', father_name: family.father_name || '' });
   async function saveBill() {
@@ -475,6 +597,17 @@ function BillAndContacts({ ctx, row, family, onChanged }) {
       </div>
       <button className="btn btn-soft" onClick={saveFamily}>Save contacts</button>
       <div className="section-title">Bill for this term</div>
+      <div className="card pad" style={{ marginBottom: 12 }}>
+        <div>Number of children: <b>{auto.children}</b> <span className="muted">(from the class lists)</span></div>
+        {calc.lines.map((l) => <div key={l.label} className="muted" style={{ fontSize: 13 }}>{l.label}: {l.name || ''} ({l.className}) — {l.fee === null ? 'no rate set' : naira(l.fee)}</div>)}
+        <div style={{ marginTop: 6 }}>Fee schedule discount: <b>{naira(auto.amount)}</b>{auto.reason && <span className="muted"> · {auto.reason}</span>}</div>
+        {autoFees !== null && (Number(bill.discount) !== auto.amount || Number(bill.fees_after_discount) !== autoFees) && (
+          <button className="btn btn-soft" style={{ marginTop: 8 }} onClick={() => setBill({ ...bill, discount: auto.amount, fees_after_discount: autoFees })}>
+            Fill in from the class lists ({naira(autoFees)} after discount)
+          </button>
+        )}
+        {autoFees === null && <p className="note" style={{ textAlign: 'left' }}>Set the fee rates for every class to fill the bill in automatically.</p>}
+      </div>
       <label className="field"><span>Fees after discount</span><input inputMode="numeric" value={bill.fees_after_discount} onChange={(e) => setBill({ ...bill, fees_after_discount: e.target.value })} /></label>
       <div className="two">
         <label className="field"><span>Discount given</span><input inputMode="numeric" value={bill.discount} onChange={(e) => setBill({ ...bill, discount: e.target.value })} /></label>
@@ -531,8 +664,9 @@ function Claims({ ctx, data, onChanged }) {
 }
 
 function Claim({ ctx, data, claim, onClose, onChanged }) {
-  const { notify, isAdmin } = ctx;
+  const { notify, isSuper } = ctx;
   const [c, setC] = useState({ ...claim, amount: claim.amount ? String(Math.round(claim.amount)) : '' });
+  const [items, setItems] = useState((claim.items || []).map((i) => ({ ...i, amount: String(Math.round(i.amount)) })));
   const [url, setUrl] = useState(null);
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState('');
@@ -546,8 +680,12 @@ function Claim({ ctx, data, claim, onClose, onChanged }) {
 
   async function save(patch = {}) {
     const next = { ...c, ...patch };
+    const split = splitOf(next.amount, items);
+    if (split.fees < 0) { notify('The uniform, lesson and other parts add up to more than the amount.'); return false; }
+    if (split.items.some((i) => i.purpose === 'other' && !i.description)) { notify('Say what the “other” part is for.'); return false; }
     const { error } = await supabase.from('payment_claims').update({
       family_id: next.family_id || null, amount: Number(next.amount) || null, paid_on: next.paid_on || null, method: next.method, reference: next.reference || null,
+      items: split.items.map(({ purpose, amount, description }) => ({ purpose, amount, description: description || null })),
     }).eq('id', claim.id);
     if (error) { notify(error.message); return false; }
     if (next.family_id && next.amount) await wa({ action: 'claim.recheck', claim_id: claim.id }).catch(() => null);
@@ -607,17 +745,18 @@ function Claim({ ctx, data, claim, onClose, onChanged }) {
         {['Transfer', 'Cash', 'POS'].map((m) => <button key={m} disabled={!editable} className={c.method === m ? 'on' : ''} onClick={() => setC({ ...c, method: m })}>{m}</button>)}
       </div>
       <label className="field"><span>Reference</span><input disabled={!editable} value={c.reference || ''} onChange={(e) => setC({ ...c, reference: e.target.value })} /></label>
+      {(editable || items.length > 0) && <SplitEditor total={c.amount} items={items} onChange={setItems} disabled={!editable} />}
 
       {['new', 'awaiting_approval'].includes(claim.status) && (
         <>
           <button className="btn btn-primary" disabled={!!busy || !c.family_id || !Number(c.amount)} onClick={request}>
             {busy || (claim.status === 'awaiting_approval' ? 'Send to the proprietress again' : 'Send to the proprietress to confirm')}
           </button>
-          {isAdmin && <button className="btn btn-soft" style={{ marginTop: 8 }} disabled={!c.family_id || !Number(c.amount)} onClick={async () => { if (await save()) setConfirming(true); }}>I am the proprietress — confirm here</button>}
+          {isSuper && <button className="btn btn-soft" style={{ marginTop: 8 }} disabled={!c.family_id || !Number(c.amount)} onClick={async () => { if (await save()) setConfirming(true); }}>I am the proprietress — confirm here</button>}
           <p className="note"><button className="link danger" onClick={notPayment}>This is not a payment</button></p>
         </>
       )}
-      {claim.status === 'approved' && isAdmin && <button className="btn btn-primary" onClick={() => setConfirming(true)}>Send the confirmation again</button>}
+      {claim.status === 'approved' && isSuper && <button className="btn btn-primary" onClick={() => setConfirming(true)}>Send the confirmation again</button>}
       {claim.confirmation_text && <><div className="section-title">Confirmation message</div><pre className="wa-bubble">{claim.confirmation_text}</pre></>}
 
       {confirming && (
@@ -639,7 +778,7 @@ function Settings({ ctx, settings, onClose, onSaved }) {
   const set = (k) => (e) => setS({ ...s, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   async function save() {
     const patch = Object.fromEntries(['proprietress_name', 'proprietress_phone', 'accountant_phone', 'bank_name', 'bank_account', 'account_name',
-      'resumption_date', 'payoff_date', 'fees_term_id', 'app_url', 'auto_ack'].map((k) => [k, s[k] === '' ? null : s[k]]));
+      'resumption_date', 'payoff_date', 'fees_term_id', 'app_url', 'auto_ack', 'ack_delay_seconds'].map((k) => [k, s[k] === '' ? null : s[k]]));
     const { data, error } = await supabase.from('school_settings').update(patch).eq('id', 1).select('*').single();
     if (error) return notify(error.message);
     notify('Settings saved ✓');
@@ -667,7 +806,13 @@ function Settings({ ctx, settings, onClose, onSaved }) {
         <label className="field"><span>Her WhatsApp</span><input inputMode="tel" value={s.proprietress_phone || ''} onChange={set('proprietress_phone')} /></label>
       </div>
       <label className="field"><span>Accountant's number (in messages)</span><input inputMode="tel" value={s.accountant_phone || ''} onChange={set('accountant_phone')} /></label>
-      <label className="check"><input type="checkbox" checked={!!s.auto_ack} onChange={set('auto_ack')} /> Thank parents as soon as their receipt arrives</label>
+      <label className="check"><input type="checkbox" checked={!!s.auto_ack} onChange={set('auto_ack')} /> Thank parents when their receipt arrives (“we will make confirmation and update our record”)</label>
+      {s.auto_ack && (
+        <label className="field"><span>Wait before thanking</span>
+          <select value={s.ack_delay_seconds ?? 60} onChange={(e) => setS({ ...s, ack_delay_seconds: Number(e.target.value) })}>
+            {[[30, '30 seconds'], [60, '1 minute'], [90, '1½ minutes'], [110, 'About 2 minutes']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select></label>
+      )}
       <div className="section-title">Payment details</div>
       <label className="field"><span>Bank</span><input value={s.bank_name || ''} onChange={set('bank_name')} /></label>
       <div className="two">

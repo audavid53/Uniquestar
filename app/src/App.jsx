@@ -104,7 +104,9 @@ function Shell({ session }) {
   }, [session.user.id]);
   useEffect(() => { load(); }, [load]);
 
-  const isAdmin = state?.profile?.role === 'admin';
+  // super admins (the school's owners) are admins who alone can change confirmed payments and delete records
+  const isSuper = !!state?.profile?.super_admin;
+  const isAdmin = isSuper || state?.profile?.role === 'admin';
   const duties = state?.profile?.roles || [];
   const has = (r) => isAdmin || (r === 'head' ? duties.some((d) => HEADS[d]) : duties.includes(r));
 
@@ -135,7 +137,7 @@ function Shell({ session }) {
     go(pageForClass(CLASS_PAGES[shownPage] ? shownPage : page, a.full, fullOnly), a.cls.id);
   };
 
-  const baseCtx = { session, profile: state.profile, isAdmin, duties, has, classes: state.classes, subjects: state.subjects, links: state.links, terms: state.terms, currentTerm: term, notify, flashSaved, reload: load, go };
+  const baseCtx = { session, profile: state.profile, isAdmin, isSuper, duties, has, classes: state.classes, subjects: state.subjects, links: state.links, terms: state.terms, currentTerm: term, notify, flashSaved, reload: load, go };
 
   if (!current && !schoolPages.length) {
     return (
@@ -181,7 +183,7 @@ function Shell({ session }) {
         <div className="drawer-head">
           <img src="./logo.png" alt="" />
           <b>{state.profile?.full_name || session.user.email}</b>
-          <small>{isAdmin ? 'Administrator' : 'Staff'}</small>
+          <small>{isSuper ? 'Super administrator' : isAdmin ? 'Administrator' : 'Staff'}</small>
         </div>
         {current && (
           <div className="drawer-sec">

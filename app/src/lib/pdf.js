@@ -46,8 +46,28 @@ export async function blobToBase64(blob) {
  * @param watermark the faded crest in the middle of every page, as on the result sheets
  * @param frame     extra background drawing (pdfmake canvas items)
  */
-export async function makePdf(content, { title = 'Unique Star International School', head = 'letterhead.png', watermark = false, frame = null, footer = null, margins = MARGINS, fontSize = 10.5 } = {}) {
+// Fonts of the school's Word documents (open-licence look-alikes, in public/fonts), loaded only when asked for
+const WORD_FONTS = {
+  Carlito: { normal: 'Carlito-Regular.ttf', bold: 'Carlito-Bold.ttf', italics: 'Carlito-Italic.ttf', bolditalics: 'Carlito-Bold.ttf' },
+  Serif: { normal: 'Caladea-Bold.ttf', bold: 'Caladea-Bold.ttf', italics: 'Caladea-Bold.ttf', bolditalics: 'Caladea-Bold.ttf' },
+};
+let wordFonts;
+function loadWordFonts(pm) {
+  wordFonts ||= Promise.all([...new Set(Object.values(WORD_FONTS).flatMap(Object.values))].map(async (f) => {
+    const r = await fetch(`${import.meta.env.BASE_URL}fonts/${f}`);
+    if (!r.ok) throw new Error(`fonts/${f} is missing`);
+    pm.vfs[f] = await blobToBase64(await r.blob());
+  }));
+  return wordFonts;
+}
+
+export async function makePdf(content, { title = 'Unique Star International School', head = 'letterhead.png', watermark = false, frame = null, footer = null, margins = MARGINS, fontSize = 10.5, font = 'Roboto' } = {}) {
   const [pm, image, mark] = await Promise.all([pdfMake(), head ? publicImage(head) : null, watermark ? publicImage('watermark.jpg') : null]);
+  const fonts = font === 'Roboto' ? undefined : {
+    Roboto: { normal: 'Roboto-Regular.ttf', bold: 'Roboto-Medium.ttf', italics: 'Roboto-Italic.ttf', bolditalics: 'Roboto-MediumItalic.ttf' },
+    ...WORD_FONTS,
+  };
+  if (fonts) await loadWordFonts(pm);
   const dd = {
     pageSize: 'A4',
     pageMargins: margins,
@@ -58,7 +78,7 @@ export async function makePdf(content, { title = 'Unique Star International Scho
       frame && { canvas: frame },
     ].filter(Boolean),
     footer: footer || ((page, pages) => (pages > 1 ? { text: `Page ${page} of ${pages}`, alignment: 'center', fontSize: 8, color: '#888', margin: [0, 20, 0, 0] } : null)),
-    defaultStyle: { font: 'Roboto', fontSize, lineHeight: 1.25, color: '#1d2433' },
+    defaultStyle: { font, fontSize, lineHeight: 1.25, color: '#1d2433' },
     styles: {
       title: { fontSize: 19, color: NAVY, margin: [0, 0, 0, 2] },
       sub: { bold: true, fontSize: 10.5 },
@@ -67,7 +87,7 @@ export async function makePdf(content, { title = 'Unique Star International Scho
     content,
   };
   return new Promise((ok, fail) => {
-    try { pm.createPdf(dd).getBlob(ok); } catch (e) { fail(e); }
+    try { pm.createPdf(dd, undefined, fonts).getBlob(ok); } catch (e) { fail(e); }
   });
 }
 
@@ -97,64 +117,76 @@ export async function letterPdf({ title, date, recipient, body }) {
 }
 
 /**
- * The personal school fees breakdown (page 1 of the Word master in the fees skill).
+ * The personal school fees breakdown, laid out like the school's Word fee schedule:
+ * letterhead, an underlined serif title, a "FEES BREAKDOWN" table shaded in the schedule's blue,
+ * PLEASE NOTE in bold bullets and the account details on the right.
  * @param calc familyBill() result
  */
+const SCHEDULE_BLUE = '#94b3d6';
 export async function feesBreakdownPdf({ parentName, term, calc, settings = {}, previousTerm }) {
-  const termLabel = calc.combined ? `${term.word} (Second and Third Term for JSS 3 / SS 3)` : term.word;
-  const amt = (v) => ({ text: naira(v), alignment: 'right' });
-  const row = (label, value, opts = {}) => [
-    { text: label, colSpan: 2, bold: opts.bold, italics: opts.italics, fillColor: opts.fill },
-    {},
-    { ...amt(value), bold: opts.bold, fillColor: opts.fill },
-  ];
+  const termTitle = `${term.word}${calc.combined ? ' (and Third Term for JSS 3 / SS 3)' : ''}`.toUpperCase();
+  const money = (v) => (v === null || v === undefined ? '–' : Number(v).toLocaleString('en-NG', { maximumFractionDigits: 2 }));
+  const cell = (text, o = {}) => ({ text, alignment: 'center', margin: [2, 1.5, 2, 1.5], ...o });
+  const lead = (text, o = {}) => cell(text, { alignment: 'left', fillColor: SCHEDULE_BLUE, ...o });
+  // rows under the children: label across three columns, amount in the last
+  const sumRow = (label, value, o = {}) => [lead(label, { colSpan: 3, bold: true, ...o }), {}, {}, cell(value, { bold: true, ...o })];
   const body = [
-    [{ text: 'Fee item', style: 'th' }, { text: 'Tuition', style: 'th', alignment: 'right' }, { text: 'Fees', style: 'th', alignment: 'right' }],
+    [lead('Description', { bold: true, alignment: 'center' }), cell('Class', { bold: true, fillColor: SCHEDULE_BLUE }),
+      cell('Tuition', { bold: true, fillColor: SCHEDULE_BLUE }), cell('Fees', { bold: true, fillColor: SCHEDULE_BLUE })],
     ...calc.lines.map((l) => [
-      { text: [`${l.label} `, { text: `(${l.className})`, bold: true }, l.combined ? ' – 2nd & 3rd Term' : ''] },
-      l.tuition === null ? '' : amt(l.tuition),
-      l.fee === null ? '' : amt(l.fee),
+      lead([{ text: l.label }, l.name ? { text: `\n${l.name.toUpperCase()}`, fontSize: 8.5 } : ''].filter(Boolean)),
+      cell(`${l.className}${l.combined ? '\n(2nd & 3rd Term)' : ''}`),
+      cell(money(l.tuition)),
+      cell(money(l.fee)),
     ]),
-    row('Total scheduled fees', calc.scheduled, { bold: true, italics: true, fill: GREY }),
+    sumRow('Total scheduled fees', money(calc.scheduled)),
   ];
-  if (calc.adjustment) body.push(row('Approved adjustment', calc.adjustment, { bold: true, italics: true, fill: GREY }));
+  if (calc.adjustment) body.push(sumRow('Approved adjustment', money(calc.adjustment)));
   body.push(
-    row('Discount', calc.discount, { bold: true, italics: true, fill: GREY }),
-    row('Fees after discount', calc.feesAfterDiscount, { bold: true, italics: true, fill: GREY }),
-    row('Outstanding fees brought forward', calc.outstanding, { bold: true, italics: true, fill: GREY }),
-    row('Grand total', calc.grandTotal, { bold: true, fill: LIGHT }),
-    row('Payments already recorded', calc.paid, { fill: LIGHT }),
+    sumRow('Discount', calc.discount ? `-${money(calc.discount)}` : '–'),
+    sumRow('Fees after discount', money(calc.feesAfterDiscount)),
+    sumRow(`Outstanding fees brought forward${previousTerm ? ` (${previousTerm})` : ''}`, calc.outstanding ? money(calc.outstanding) : '–'),
+    sumRow('Grand total', money(calc.grandTotal)),
+    sumRow('Payments already recorded', calc.paid ? money(calc.paid) : '–'),
     [
-      { text: 'BALANCE DUE', colSpan: 2, bold: true, color: '#fff', fillColor: NAVY, fontSize: 12, margin: [0, 4, 0, 4] }, {},
-      { text: naira(Math.max(0, calc.balance)), bold: true, color: '#fff', fillColor: NAVY, fontSize: 15, alignment: 'right', margin: [0, 2, 0, 2] },
+      lead('BALANCE DUE', { colSpan: 3, bold: true, font: 'Serif', fontSize: 12, decoration: 'underline' }), {}, {},
+      // the serif font has no ₦ sign, so the sign is in the body font
+      cell([{ text: '₦', font: 'Carlito' }, money(Math.max(0, calc.balance))], { bold: true, font: 'Serif', fontSize: 12, decoration: 'underline', fillColor: SCHEDULE_BLUE }),
     ],
   );
-  const prev = previousTerm || 'previous term';
+  const black = { hLineWidth: () => 0.75, vLineWidth: () => 0.75, hLineColor: () => '#000', vLineColor: () => '#000' };
+  const prev = previousTerm || 'the previous term';
+  const notes = [
+    { text: ['Any outstanding ', prev, ' fees should be paid before the end of the term.'] },
+    { text: 'At least 60% of total fees should be paid before resuming classes.' },
+    { text: 'Learners will be checked in with evidence of fees payment on the first day of resumption.' },
+    settings.resumption_date ? { text: `Learners resume on ${longDate(settings.resumption_date)}.` } : null,
+    settings.accountant_phone ? { text: `Please direct all financial transactions to the Accountant on ${settings.accountant_phone}.` } : null,
+  ].filter(Boolean);
   const content = [
-    { text: 'Personal School Fees Breakdown', style: 'title' },
-    { text: `${termLabel}  |  ${term.session} Session`, style: 'sub', margin: [0, 0, 0, 8] },
-    { text: `For ${parentName}`, margin: [0, 0, 0, 8] },
+    { text: `${termTitle} PERSONAL FEES BREAKDOWN (${term.session} Session)`, font: 'Serif', fontSize: 12, bold: true, decoration: 'underline', alignment: 'center', margin: [0, 0, 0, 10] },
     {
-      table: { headerRows: 1, widths: ['*', 78, 84], body },
-      layout: { hLineColor: '#b8c2d6', vLineColor: '#b8c2d6', paddingTop: () => 3, paddingBottom: () => 3 },
-      margin: [0, 0, 0, 16],
+      columns: [
+        { text: [{ text: 'Parent: ', bold: true }, parentName], width: '*' },
+        { text: [{ text: 'Number of children: ', bold: true }, String(calc.lines.length)], width: 'auto' },
+      ],
+      margin: [0, 0, 0, 8],
     },
-    { text: 'Payment details', bold: true },
-    { text: [settings.bank_name, settings.bank_account, settings.account_name].filter(Boolean).join('\n') || ' ', margin: [0, 0, 0, 12] },
-    { text: 'PLEASE NOTE', bold: true, margin: [0, 0, 0, 4] },
+    { text: 'FEES BREAKDOWN', font: 'Serif', fontSize: 11, decoration: 'underline', margin: [0, 0, 0, 3] },
+    { table: { headerRows: 1, widths: ['*', 96, 70, 82], body }, layout: black, margin: [0, 0, 0, 16] },
+    { text: 'PLEASE NOTE:', bold: true, fontSize: 12, decoration: 'underline', margin: [0, 0, 0, 6] },
+    { ul: notes, bold: true, fontSize: 11, lineHeight: 1.3, margin: [14, 0, 0, 14] },
     {
-      ul: [
-        { text: ['Any outstanding fees should be paid ', { text: `before the end of ${prev}.`, bold: true }] },
-        { text: ['The fees policy will be enforced on the first day of resumption. ', { text: 'At least 60% of total fees should be paid', bold: true }, ' before learners resume classes.'] },
-        'Learners will be checked in with evidence of fees payment on the first day of resumption.',
-        settings.resumption_date ? `Learners resume on ${longDate(settings.resumption_date)}.` : null,
-        settings.accountant_phone ? { text: ['All financial transactions and receipts should go through the Accountant on ', { text: `${settings.accountant_phone}.`, bold: true }] } : null,
+      stack: [
+        { text: 'Account Details:', bold: true, fontSize: 12 },
+        settings.bank_name || settings.bank_account ? { text: `${settings.bank_name || 'Bank'}${settings.bank_account ? `: ${settings.bank_account}` : ''}`, bold: true, fontSize: 12 } : null,
+        { text: settings.account_name || 'Unique Star International School', bold: true, fontSize: 12, margin: [0, 6, 0, 0] },
+        { text: 'From the office of the Accountant', italics: true, fontSize: 10, color: '#444', margin: [0, 8, 0, 0] },
       ].filter(Boolean),
-      lineHeight: 1.4,
+      alignment: 'right',
     },
-    { text: 'The office of the Accountant\nUnique Star International School', bold: true, alignment: 'right', margin: [0, 18, 0, 0] },
   ];
-  return makePdf(content, { title: 'Personal School Fees Breakdown' });
+  return makePdf(content, { title: 'Personal School Fees Breakdown', font: 'Carlito', fontSize: 11, margins: [56, 146, 56, 40] });
 }
 
 // ------------------------------------------------------------------ result sheets

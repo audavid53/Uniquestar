@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, fullName } from '../supabase.js';
 import { RESUME_PCT } from '../lib/fees.js';
-import { PLACEHOLDERS, familyVars, naira, recipients, renderTemplate, unknownPlaceholders } from '../lib/messages.js';
+import { PLACEHOLDERS, familyVars, forRecipient, naira, recipients, renderTemplate, unknownPlaceholders } from '../lib/messages.js';
 import { billFor, childrenOf, feesTermId, loadSettings, termWord, useFinance, wa } from '../lib/financeData.js';
 import { blobToBase64, feesBreakdownPdf } from '../lib/pdf.js';
 import { Sheet } from './Finance.jsx';
@@ -192,7 +192,7 @@ function SendFlow({ ctx, template, files, data, settings, onBack }) {
   const [audience, setAudience] = useState(template.category === 'fees' ? 'owing' : 'all');
   const [classId, setClassId] = useState(classes[0]?.id);
   const [picked, setPicked] = useState(new Set());
-  const [who, setWho] = useState('main');
+  const [who, setWho] = useState('both');
   const [drafts, setDrafts] = useState(null);
   const [busy, setBusy] = useState('');
   const [progress, setProgress] = useState(null);
@@ -298,7 +298,8 @@ function SendFlow({ ctx, template, files, data, settings, onBack }) {
       try {
         const attachments = await attachmentsFor(d);
         for (const r of d.to) {
-          const text = d.to.length > 1 ? d.text.replace(/^Dear [^,\n]+,/, `Dear ${familyVars({ family: d.fam, to: r.to }).parent_name},`) : d.text;
+          // one parent after the other, each greeted by their own name
+          const text = forRecipient(d.text, d.fam, d.to[0].to, r.to);
           await wa({ action: 'send', phone: r.phone, text, attachments, family_id: d.row.family_id, kind: 'campaign', campaign_id: campaign.id });
         }
         d.status = 'sent'; done += 1;
@@ -375,7 +376,7 @@ function SendFlow({ ctx, template, files, data, settings, onBack }) {
         </div>
       )}
       <div className="choice" style={{ margin: '4px 0 14px' }}>
-        {[['main', 'Main number (mother first)'], ['both', 'Both parents']].map(([k, l]) => <button key={k} className={who === k ? 'on' : ''} onClick={() => setWho(k)}>{l}</button>)}
+        {[['both', 'Both parents (one after the other)'], ['main', 'Main number only (mother first)']].map(([k, l]) => <button key={k} className={who === k ? 'on' : ''} onClick={() => setWho(k)}>{l}</button>)}
       </div>
       <div className="summary">
         <div><b>{families.length}</b><span>families</span></div>

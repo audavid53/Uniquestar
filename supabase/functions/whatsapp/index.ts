@@ -31,6 +31,30 @@ const naira = (n: number | string | null | undefined) =>
 const longDate = (d: string | null | undefined) =>
   d ? new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : "";
 const lagosToday = () => new Date(Date.now() + 3600_000).toISOString().slice(0, 10);
+const titleCase = (s: string) => String(s ?? "").toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (_m, a, b) => a + b.toUpperCase());
+/** "Mrs. Eyen", "Mr. Eyen" or "Mr. and Mrs. Eyen" (same rule as the app's messages.js). */
+function parentName(f: any, to: string | null): string {
+  const s = f?.surname ? titleCase(f.surname) : "";
+  if (!s) return "Parent";
+  if (to === "mother") return `Mrs. ${s}`;
+  if (to === "father") return `Mr. ${s}`;
+  if (f.mother_phone && !f.father_phone) return `Mrs. ${s}`;
+  if (f.father_phone && !f.mother_phone) return `Mr. ${s}`;
+  return `Mr. and Mrs. ${s}`;
+}
+const PURPOSES: Record<string, string> = { school_fees: "School fees", uniform: "Uniform", lesson: "Lesson fee", books: "Books", other: "Other" };
+type Item = { purpose: string; amount: number; description?: string | null };
+/** The parts of a payment that are not school fees, cleaned. */
+function cleanItems(raw: unknown): Item[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((i: any) => ({
+    purpose: PURPOSES[i?.purpose] && i.purpose !== "school_fees" ? String(i.purpose) : "other",
+    amount: Math.round(Number(i?.amount) * 100) / 100,
+    description: i?.description ? String(i.description).slice(0, 120) : null,
+  })).filter((i) => i.amount > 0);
+}
+const itemText = (i: Item) => `${i.purpose === "other" ? (i.description || "Other") : PURPOSES[i.purpose]}${i.purpose !== "other" && i.description ? ` (${i.description})` : ""}`;
+const itemsTotal = (items: Item[]) => items.reduce((a, i) => a + i.amount, 0);
 
 async function webhookSecret(): Promise<string> {
   const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!),
@@ -52,16 +76,17 @@ async function settings() {
 }
 
 // ------------------------------------------------------------------ who is calling
-type Staff = { id: string; isAdmin: boolean; isFinance: boolean; name: string };
+type Staff = { id: string; isAdmin: boolean; isSuper: boolean; isFinance: boolean; name: string };
 async function staffFrom(req: Request): Promise<Staff | null> {
   const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   if (!jwt) return null;
   const { data } = await db.auth.getUser(jwt);
   if (!data?.user) return null;
-  const { data: p } = await db.from("profiles").select("id, role, roles, full_name").eq("id", data.user.id).maybeSingle();
+  const { data: p } = await db.from("profiles").select("id, role, roles, full_name, super_admin").eq("id", data.user.id).maybeSingle();
   if (!p) return null;
-  const isAdmin = p.role === "admin";
-  return { id: p.id, isAdmin, isFinance: isAdmin || (p.roles ?? []).includes("finance"), name: p.full_name };
+  const isSuper = !!p.super_admin;
+  const isAdmin = isSuper || p.role === "admin";
+  return { id: p.id, isAdmin, isSuper, isFinance: isAdmin || (p.roles ?? []).includes("finance"), name: p.full_name };
 }
 function mustBeFinance(s: Staff | null): Staff {
   if (!s?.isFinance) throw new Problem("Only financial administrators can do this.", 403);
@@ -126,21 +151,24 @@ async function requestApproval(claimId: string, by: Staff | null) {
   const { family, children, status } = await familyFacts(c.family_id, termId);
   const token = newToken();
   const recorded = !!c.payment_id;
+  const items = cleanItems(c.items);
+  const feePart = Number(c.amount) - itemsTotal(items);
   const balanceNow = Number(status?.balance ?? 0);
-  const after = recorded ? balanceNow : balanceNow - Number(c.amount);
+  const after = recorded ? balanceNow : balanceNow - feePart;
   const lines = [
     `*Payment to confirm* (${c.source === "whatsapp" ? "sent on WhatsApp" : "recorded at the office"})`,
     "",
     `Family: *${family.surname}*`,
     children.length ? `Children: ${children.map((k) => `${k.name} (${k.class})`).join(", ")}` : "",
     `Amount: *${naira(c.amount)}*${c.method ? ` · ${c.method}` : ""}${c.paid_on ? ` · ${longDate(c.paid_on)}` : ""}`,
+    items.length ? `Split: school fees ${naira(feePart)}, ${items.map((i) => `${itemText(i).toLowerCase()} ${naira(i.amount)}`).join(", ")}` : "",
     c.reference ? `Reference: ${c.reference}` : "",
     c.source === "whatsapp" ? `From: +${wa.intlPhone(c.sender_phone)}${c.sender_name ? ` (${c.sender_name})` : ""}` : "",
     c.ai?.duplicate ? `⚠️ ${c.ai.duplicate}` : "",
     c.ai?.beneficiary_ok === false ? "⚠️ The receipt does not show the school's account as the receiver." : "",
     "",
     recorded ? `Balance after this payment: ${naira(after)}` : `Balance now: ${naira(balanceNow)} → after this payment: ${naira(after)}`,
-    Number(status?.brought_forward) > 0 ? `Last term's outstanding still unpaid: ${naira(Math.max(0, Number(status.brought_forward) - Number(status.paid) - (recorded ? 0 : Number(c.amount))))}` : "",
+    Number(status?.brought_forward) > 0 ? `Last term's outstanding still unpaid: ${naira(Math.max(0, Number(status.brought_forward) - Number(status.paid) - (recorded ? 0 : feePart)))}` : "",
     "",
     "Tap to see the receipt, confirm the payment and send the parent's confirmation:",
     `${String(s.app_url).replace(/\/+$/, "").replace(/#.*$/, "")}/#/confirm/${token}`,
@@ -164,7 +192,7 @@ async function claimFor(body: any, staff: Staff | null) {
     }
     return { claim: data, via: "link" };
   }
-  if (!staff?.isAdmin) throw new Problem("Only the proprietress (an admin) can confirm payments.", 403);
+  if (!staff?.isSuper) throw new Problem("Only a super admin (the proprietress or the owner) can confirm payments in the app.", 403);
   const { data, error } = await db.from("payment_claims").select("*").eq("id", body.claim_id).single();
   if (error) throw new Problem("Payment not found", 404);
   return { claim: data, via: "app" };
@@ -176,7 +204,7 @@ async function claimView(claim: any) {
   const [{ family, children, status }, term, terms, tpl, receipt] = await Promise.all([
     familyFacts(claim.family_id, termId),
     db.from("terms").select("id, name, session").eq("id", termId).maybeSingle(),
-    db.from("terms").select("id, name, session").order("session").order("name"),
+    db.from("terms").select("id, name, session, is_current").order("session").order("name"),
     db.from("comm_templates").select("body").eq("key", "payment_confirmation").maybeSingle(),
     claim.receipt_path ? db.storage.from("finance").createSignedUrl(claim.receipt_path, 3600) : Promise.resolve({ data: null }),
   ]);
@@ -188,7 +216,9 @@ async function claimView(claim: any) {
       summary: claim.ai?.summary ?? null, warnings: [claim.ai?.duplicate, claim.ai?.beneficiary_ok === false ? "The receipt does not show the school's account as the receiver." : null].filter(Boolean),
       recorded: !!claim.payment_id, confirmation_text: claim.confirmation_text, confirmation_sent_at: claim.confirmation_sent_at,
       payoff_date: claim.payoff_date, carry_forward: claim.carry_forward, error: claim.error,
+      items: cleanItems(claim.items),
     },
+    recipients: confirmationRecipients(claim, family, true).map((r) => ({ to: r.to, name: parentName(family, r.to), ending: wa.intlPhone(r.phone).slice(-4) })),
     family: {
       surname: family.surname, father_name: family.father_name, mother_name: family.mother_name,
       mother_phone: !!family.mother_phone, father_phone: !!family.father_phone, has_phone: !!(claim.sender_phone || mainPhone(family)),
@@ -208,8 +238,9 @@ async function claimView(claim: any) {
 
 async function approve(body: any, staff: Staff | null) {
   const { claim, via } = await claimFor(body, staff);
+  const both = body.both !== false;
   if (["approved", "sent"].includes(claim.status) && claim.payment_id) {
-    if (claim.status === "approved" && body.resend) return deliverConfirmation(claim.id, claim.confirmation_text, staff);
+    if (claim.status === "approved" && body.resend) return deliverConfirmation(claim.id, claim.confirmation_text, staff, both);
     return { ok: true, already: true, status: claim.status };
   }
   if (!["new", "awaiting_approval"].includes(claim.status)) throw new Problem("This payment was marked as not received.");
@@ -217,12 +248,16 @@ async function approve(body: any, staff: Staff | null) {
   if (!message) throw new Problem("The confirmation message is empty.");
   const amount = Number(body.amount ?? claim.amount);
   if (!(amount > 0)) throw new Problem("The amount is missing.");
+  // the split is set by the office; a payment already recorded keeps the rows it has
+  const items = claim.payment_id ? cleanItems(claim.items) : cleanItems(body.items ?? claim.items);
+  const feePart = Math.round((amount - itemsTotal(items)) * 100) / 100;
+  if (feePart < 0) throw new Problem("The uniform, lesson and other parts add up to more than the amount paid.");
   const termId = claim.term_id ?? (await settings()).fees_term_id;
 
   // Check the figures the proprietress saw are still right before anything is recorded.
   const { status } = await familyFacts(claim.family_id, termId);
   if (!status) throw new Problem("This family has no bill for the term.");
-  const expected = claim.payment_id ? Number(status.balance) : Number(status.balance) - amount;
+  const expected = claim.payment_id ? Number(status.balance) : Number(status.balance) - feePart;
   if (body.expected_balance !== undefined && Math.abs(expected - Number(body.expected_balance)) > 0.5) {
     return { ok: false, changed: true, error: `The tracker changed while you were looking (balance after payment is now ${naira(expected)}). Please check the message again.` };
   }
@@ -230,42 +265,84 @@ async function approve(body: any, staff: Staff | null) {
   // Lock the claim so a double tap cannot record the payment twice.
   const lock = await db.from("payment_claims").update({
     status: "approved", approved_at: new Date().toISOString(), approved_via: via, approved_by: staff?.id ?? null,
-    amount, paid_on: body.paid_on || claim.paid_on || lagosToday(), method: body.method || claim.method, reference: body.reference ?? claim.reference,
+    amount, items, paid_on: body.paid_on || claim.paid_on || lagosToday(), method: body.method || claim.method, reference: body.reference ?? claim.reference,
     payoff_date: body.payoff_date || null, carry_forward: !!body.carry_forward, confirmation_text: message, term_id: termId,
   }).eq("id", claim.id).in("status", ["new", "awaiting_approval"]).select("*").maybeSingle();
   if (!lock.data) return { ok: true, already: true };
   const c = lock.data;
 
   if (!c.payment_id) {
-    const pay = await db.from("payments").insert({
-      family_id: c.family_id, term_id: termId, amount, paid_on: c.paid_on, method: c.method, reference: c.reference,
-      recorded_by: staff?.id ?? null, source: c.source === "whatsapp" ? "whatsapp" : "office",
-    }).select("id").single();
+    const group = c.group_id ?? crypto.randomUUID();
+    const base = {
+      family_id: c.family_id, term_id: termId, paid_on: c.paid_on, method: c.method, reference: c.reference,
+      recorded_by: staff?.id ?? null, source: c.source === "whatsapp" ? "whatsapp" : "office", group_id: group, confirmed: true,
+    };
+    const rows = [
+      ...(feePart > 0 ? [{ ...base, amount: feePart, purpose: "school_fees" }] : []),
+      ...items.map((i) => ({ ...base, amount: i.amount, purpose: i.purpose, description: i.description })),
+    ];
+    const pay = await db.from("payments").insert(rows).select("id, purpose");
     if (pay.error) {
       await db.from("payment_claims").update({ status: claim.status, error: pay.error.message }).eq("id", c.id);
       throw pay.error;
     }
-    await db.from("payment_claims").update({ payment_id: pay.data.id }).eq("id", c.id);
+    const first = pay.data.find((r: any) => r.purpose === "school_fees") ?? pay.data[0];
+    await db.from("payment_claims").update({ payment_id: first.id, group_id: group }).eq("id", c.id);
+  } else {
+    // recorded at the office: those rows are now confirmed and only a super admin can change them
+    await db.from("payments").update({ confirmed: true }).eq("id", c.payment_id);
+    if (c.group_id) await db.from("payments").update({ confirmed: true }).eq("group_id", c.group_id).eq("family_id", c.family_id);
   }
-  return deliverConfirmation(c.id, message, staff);
+  return deliverConfirmation(c.id, message, staff, both);
 }
 
-async function deliverConfirmation(claimId: string, message: string, staff: Staff | null) {
+/** Who gets the confirmation: the parent who sent the receipt first, then the other parent. */
+function confirmationRecipients(c: any, f: any, both: boolean): { phone: string; to: string | null }[] {
+  const list: { phone: string; to: string | null }[] = [];
+  const add = (phone: string | null | undefined, to: string | null) => {
+    if (!phone || wa.intlPhone(phone).length < 10) return;
+    const k = wa.phoneKey(phone);
+    if (!list.some((r) => wa.phoneKey(r.phone) === k)) list.push({ phone, to });
+  };
+  if (c.source === "whatsapp" && c.sender_phone) add(c.sender_phone, recipientOf(c, f));
+  if (both || !list.length) { add(f.mother_phone, "mother"); add(f.father_phone, "father"); }
+  return both ? list : list.slice(0, 1);
+}
+
+async function deliverConfirmation(claimId: string, message: string, staff: Staff | null, both = true) {
   const { data: c } = await db.from("payment_claims").select("*").eq("id", claimId).single();
   const { family, status } = await familyFacts(c.family_id, c.term_id);
-  const to = (c.source === "whatsapp" && c.sender_phone) || mainPhone(family);
-  if (!to) {
+  const to = confirmationRecipients(c, family, both);
+  if (!to.length) {
     await db.from("payment_claims").update({ error: "No WhatsApp number for this family." }).eq("id", c.id);
     return { ok: true, recorded: true, sent: false, balance: status?.balance, error: "Payment recorded. This family has no WhatsApp number, so print or call instead." };
   }
-  try {
-    const id = await send(to, message, { kind: "payment_confirmation", claim_id: c.id, family_id: c.family_id, sent_by: staff?.id ?? null });
-    await db.from("payment_claims").update({ status: "sent", confirmation_sent_at: new Date().toISOString(), confirmation_wa_id: id, error: null }).eq("id", c.id);
-    return { ok: true, recorded: true, sent: true, message_id: id, balance: status?.balance };
-  } catch (e) {
-    await db.from("payment_claims").update({ error: (e as Error).message }).eq("id", c.id);
-    return { ok: true, recorded: true, sent: false, balance: status?.balance, error: `Payment recorded, but the message did not go: ${(e as Error).message}` };
+  // the message was written to the first parent; the other parent's greeting uses their own name
+  const writtenFor = parentName(family, recipientOf(c, family));
+  const sent: string[] = [];
+  const failed: string[] = [];
+  let firstId: string | null = null;
+  for (const r of to) {
+    const name = parentName(family, r.to);
+    const text = name === writtenFor ? message : message.replace(writtenFor, name);
+    try {
+      const id = await send(r.phone, text, { kind: "payment_confirmation", claim_id: c.id, family_id: c.family_id, sent_by: staff?.id ?? null });
+      firstId ??= id;
+      sent.push(name);
+    } catch (e) {
+      failed.push(`${name}: ${(e as Error).message}`);
+    }
   }
+  if (sent.length) {
+    await db.from("payment_claims").update({
+      status: "sent", confirmation_sent_at: new Date().toISOString(), confirmation_wa_id: firstId,
+      error: failed.length ? `Not sent to ${failed.join("; ")}` : null,
+    }).eq("id", c.id);
+    return { ok: true, recorded: true, sent: true, sent_to: sent, message_id: firstId, balance: status?.balance,
+      warning: failed.length ? `Not sent to ${failed.join("; ")}` : null };
+  }
+  await db.from("payment_claims").update({ error: failed.join("; ") }).eq("id", c.id);
+  return { ok: true, recorded: true, sent: false, balance: status?.balance, error: `Payment recorded, but the message did not go: ${failed.join("; ")}` };
 }
 
 // ------------------------------------------------------------------ incoming WhatsApp messages
@@ -369,14 +446,30 @@ async function incoming(d: any, event: any) {
   }
   if (logId) await db.from("wa_messages").update({ kind: "payment_claim", claim_id: claim.id, family_id: match.id }).eq("id", logId);
 
-  if (s.auto_ack) {
-    await send(phone, `Thank you${senderName ? `, ${senderName}` : ""}. We have received your payment details${reading.amount ? ` of ${naira(reading.amount)}` : ""} and will confirm shortly.\n\n*Unique Star International School*`,
-      { kind: "ack", claim_id: claim.id, family_id: match.id }).catch(() => {});
-  }
   // Clear cases go straight to the proprietress; anything unsure waits for the office to check.
   if (match.id && reading.amount && reading.confidence >= 0.7 && !ai.duplicate && reading.beneficiary_ok !== false) {
     await requestApproval(claim.id, null).catch((e) => db.from("payment_claims").update({ error: (e as Error).message }).eq("id", claim.id));
   }
+  if (s.auto_ack) await thankForReceipt(phone, senderName, match.id, claim.id, Number(s.ack_delay_seconds ?? 60));
+}
+
+/**
+ * A short thank-you to the parent, sent after a pause so it does not read like a robot, and only
+ * once when several receipts arrive together. The confirmation itself follows from the proprietress.
+ */
+async function thankForReceipt(phone: string, senderName: string, familyId: string | null, claimId: string, delaySeconds: number) {
+  const since = new Date(Date.now() - 10 * 60_000).toISOString();
+  const { data: first } = await db.from("payment_claims").select("id").eq("sender_phone", wa.intlPhone(phone))
+    .gte("created_at", since).order("created_at").limit(1);
+  if (first?.[0] && first[0].id !== claimId) return; // already thanked for this batch
+  await new Promise((r) => setTimeout(r, Math.min(110, Math.max(0, delaySeconds)) * 1000));
+  let name = senderName;
+  if (familyId) {
+    const { data: f } = await db.from("families").select("surname, mother_phone, father_phone").eq("id", familyId).maybeSingle();
+    if (f) name = parentName(f, recipientOf({ source: "whatsapp", sender_phone: phone }, f));
+  }
+  const text = `Thank you${name ? `, ${name}` : ""}. We have received your payment details. We will make confirmation and update our record.\n\n*From the office of the accountant*\n*Unique Star School*`;
+  await send(phone, text, { kind: "ack", claim_id: claimId, family_id: familyId }).catch(() => {});
 }
 
 async function webhook(req: Request, url: URL) {
@@ -407,10 +500,12 @@ async function sendFromApp(body: any, staff: Staff) {
   if (problem) throw new Problem(problem, 503);
   const log = { kind: body.kind ?? "other", family_id: body.family_id ?? null, campaign_id: body.campaign_id ?? null, sent_by: staff.id };
   const ids: (string | null)[] = [];
+  const files: { name: string; path: string | null }[] = [];
   if (body.text) ids.push(await send(to, String(body.text), log));
   for (const a of body.attachments ?? []) {
     let b64 = a.base64 as string | undefined;
     let name = a.fileName ?? "document.pdf";
+    let libraryPath: string | null = null;
     if (!b64 && a.file_id) {
       const { data: f } = await db.from("school_files").select("name, path").eq("id", a.file_id).single();
       if (!f) throw new Problem("A library file is missing.");
@@ -418,18 +513,27 @@ async function sendFromApp(body: any, staff: Staff) {
       if (dl.error) throw dl.error;
       b64 = encodeBase64(new Uint8Array(await dl.data.arrayBuffer()));
       name = a.fileName ?? f.name;
+      libraryPath = f.path;
     }
     if (!b64) continue;
+    // every PDF that leaves the school is kept (only a super admin can delete the copy)
+    let path: string | null = libraryPath;
+    if (!path) {
+      path = `sent/${lagosToday().slice(0, 7)}/${crypto.randomUUID()}-${String(name).replace(/[^\w.-]+/g, "_").slice(0, 80)}`;
+      const up = await db.storage.from("finance").upload(path, decodeBase64(b64), { contentType: a.mimetype ?? "application/pdf" });
+      if (up.error) path = null;
+    }
     try {
       const id = await wa.sendDocument(to, b64, name, a.mimetype ?? "application/pdf", a.caption ?? "");
       ids.push(id);
-      await logMessage({ ...log, direction: "out", phone: wa.intlPhone(to), body: a.caption ?? null, file_name: name, wa_id: id, status: "sent" });
+      files.push({ name, path });
+      await logMessage({ ...log, direction: "out", phone: wa.intlPhone(to), body: a.caption ?? null, file_name: name, file_path: path, wa_id: id, status: "sent" });
     } catch (e) {
-      await logMessage({ ...log, direction: "out", phone: wa.intlPhone(to), file_name: name, status: "failed", error: (e as Error).message });
+      await logMessage({ ...log, direction: "out", phone: wa.intlPhone(to), file_name: name, file_path: path, status: "failed", error: (e as Error).message });
       throw e;
     }
   }
-  return { ok: true, ids };
+  return { ok: true, ids, files };
 }
 
 async function act(req: Request, body: any) {
