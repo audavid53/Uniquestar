@@ -7,8 +7,8 @@ Everything is behind the **☰ menu**; each screen has one main button.
 **Teachers** follow three steps for each class (the *My class* page shows progress):
 
 1. **Check children** (class teacher) - names, boy/girl, age, reg. no, parents' WhatsApp numbers.
-2. **Enter scores** - pick a subject, type CA 1 (/20), CA 2 (/20), Exam (/60). Totals and grades appear instantly and save by themselves. Scores always go into the current term. Subject teachers only see their subjects. The class / form teacher sees **who has recorded their scores** (how many of the class's subject teachers have entered exam marks, subject by subject).
-3. **Results & comments** (class teacher) - class ranked by average with the class average; per child: comment, behaviour, days absent, **Preview result**: the result sheet opens on screen (as pictures of the pages, so it works on phones) with a **Download PDF** button (a Word copy is still offered). **Preview whole class** shows one PDF, a page per child. Any term can be chosen. The PDF follows the Word result template: its swoosh and large crest, the school's name in an Impact look-alike, Bahnschrift-style table text, the name in heavy black capitals; rows grow or shrink so each child fits one page.
+2. **Enter scores** - pick a subject, type CA 1 (/20), CA 2 (/20), Exam (/60). Totals and grades appear instantly and save by themselves. A child who missed a CA or the exam: tap **Absent** under that box; it counts as 0 and prints as "-" on the result sheet. **Crèche and Pre-Nursery** have no numbers: tap a letter (A–F) for CA and for the exam, or Absent, and write a short comment for each child in each subject. Scores always go into the current term. Subject teachers only see their subjects. The class / form teacher sees **who has recorded their scores** (how many of the class's subject teachers have entered exam marks, subject by subject).
+3. **Results & comments** (class teacher) - class ranked by average with the class average (Pre-Nursery: each child's total grade, the average of their letters, A = 5 … F = 0, rounded); per child: comment, behaviour, days absent, **Preview result**: the result sheet opens on screen (as pictures of the pages, so it works on phones) with a **Download PDF** button (a Word copy is still offered). **Preview whole class** shows one PDF, a page per child. Any term can be chosen. The PDF follows the Word result template: its swoosh and large crest, the school's name in an Impact look-alike, Bahnschrift-style table text, the name in heavy black capitals; rows grow or shrink so each child fits one page.
 
 A teacher can teach any number of classes, as class teacher in some and subject teacher in others (*My classes*); an admin approves each.
 The **TEACHER** on a result sheet is always the class's approved class teacher (form teacher in JSS/SS), written as in their profile; each teacher sets how their name appears under **☰ → My profile** (also phone and password).
@@ -105,7 +105,7 @@ scripts/make_letterhead.py               letterhead images for PDFs (letters: sc
 
 | Classes | Template | Columns |
 | --- | --- | --- |
-| Crèche, Pre-Nursery | `pre_nursery` | CA (CA1 + CA2), Exams, Comment (grade remark) |
+| Crèche, Pre-Nursery | `pre_nursery` | CA (letter), Exams (letter), Comments (a sentence per subject); Total grade |
 | Nursery 1, Nursery 2, Transition | `nursery` | CA1, CA2, Exams, Total, Grade, Position |
 | Grade 1–5 | `jss` layout* | same |
 | JSS 1–3 | `jss` | same |

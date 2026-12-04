@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gradeOf, totalOf, computeClass, ordinal, ageOn, remarkOf } from './grading.js';
+import { gradeOf, totalOf, computeClass, computeLetters, letterAverage, ordinal, ageOn, remarkOf } from './grading.js';
 
 test('grade boundaries match the school scheme', () => {
   assert.equal(gradeOf(100), 'A');
@@ -52,4 +52,19 @@ test('ordinal and age', () => {
   assert.equal(ordinal(22), '22nd');
   assert.equal(ageOn('2020-05-10', new Date('2026-12-02')), 6);
   assert.equal(ageOn('2020-12-03', new Date('2026-12-02')), 5);
+});
+
+test('a missed box counts as 0 and the subject still has a total', () => {
+  assert.equal(totalOf({ ca1: null, ca2: 5, exam: 50, absent: ['ca1'] }), 55);
+  assert.equal(totalOf({ ca1: null, ca2: null, exam: null, absent: ['exam'] }), 0);
+});
+
+test('pre-nursery total grade is the average letter', () => {
+  assert.equal(letterAverage(['A', 'A', 'A', 'A', 'A', 'A', 'A', 'B', 'B']), 'A');
+  assert.equal(letterAverage(['C', 'C', 'A', 'B', 'B', 'B', 'C', 'B', 'C']), 'B');
+  assert.equal(letterAverage(['C', 'C', 'B', 'B', 'C', 'B', 'C', 'B', 'C']), 'C');
+  assert.equal(letterAverage([]), '');
+  const r = computeLetters([{ id: 's' }], [{ id: 'x' }, { id: 'y' }], { s: { x: { ca_grade: 'A', exam_grade: 'A' }, y: { note: 'Good', absent: ['exam'] } } });
+  assert.equal(r.perStudent.s.grade, 'A');
+  assert.equal(r.perStudent.s.subjectsTaken, 2);
 });

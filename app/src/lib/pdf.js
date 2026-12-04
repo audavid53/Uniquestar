@@ -215,17 +215,23 @@ const subject = (text, pad = 2.5) => ({ text: String(text || '').toUpperCase(), 
 function resultSheet({ templateKey, fields: f, rows, photo, grades, traits }, first) {
   const pre = templateKey === 'pre_nursery';
   // fewer subjects, taller rows: the sheet fills the page as the Word one does
-  const pad = Math.max(0.3, Math.min(7.5, 2.5 + (15 - rows.length) * 0.9));
+  // (pre-nursery rows carry a sentence each, so they are kept tighter)
+  const pad = pre ? Math.max(1.5, Math.min(5, 2 + (12 - rows.length) * 0.8)) : Math.max(0.3, Math.min(7.5, 2.5 + (15 - rows.length) * 0.9));
   // scores (11.5pt) centred on the subject's line (8.5pt); very many subjects still fit on one page
   const m = Math.max(0, pad - 1.6);
   const big = rows.length > 14 ? 11 : 12;
   const gap = rows.length > 14 ? 6 : 12;
   const subjectTable = pre
     ? {
-      widths: ['*', 38, 42, 128],
+      // as the school's pre-nursery sheet: narrow subject, a letter for CA and exam, a wide comment
+      widths: [66, 26, 34, '*'],
       body: [
-        [head('SUBJECTS', { fontSize: 9 }), head('CA', { fontSize: 9 }), head('EXAMS', { fontSize: 9 }), head('COMMENTS', { fontSize: 9 })],
-        ...rows.map((r) => [subject(r.subject, pad), score(r.ca, false, m), score(r.exam, true, m), val(r.remark, { fontSize: 8.5 })]),
+        [head('SUBJECTS', { fontSize: 8.5 }), head('CA', { fontSize: 8.5 }), head('EXAMS', { fontSize: 8.5 }), head('COMMENTS', { fontSize: 9 })],
+        ...rows.map((r) => [
+          { text: String(r.subject || '').toUpperCase(), fontSize: 7.5, lineHeight: 1.05, margin: [0, pad, 0, pad] },
+          score(r.ca, false, m), score(r.exam, true, m),
+          val(r.note, { fontSize: 8.5, lineHeight: 1.1, margin: [0, pad, 0, pad] }),
+        ]),
       ],
     }
     : {

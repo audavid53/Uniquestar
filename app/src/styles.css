@@ -385,3 +385,17 @@ label.btn { cursor: pointer; }
 .pdf-preview .sheet-head.sticky { margin-bottom: 0; }
 
 .split-row .split-amount { font-weight: 700; font-size: 15px; border-color: var(--blue, #4a8fe7); }
+
+/* a missed CA or exam, and pre-nursery letters */
+.boxes .box { display: flex; flex-direction: column; gap: 4px; }
+.boxes input.away { color: var(--muted); background: #f1f2f6; border-style: dashed; }
+.absent-toggle { border: 0; background: none; color: var(--muted); font-size: 12px; font-weight: 700; padding: 2px 0; cursor: pointer; }
+.absent-toggle.on { color: var(--bad); }
+.letters { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin: 4px 0 6px; }
+.letters > span { width: 38px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.letter { min-width: 34px; height: 34px; border: 1.5px solid var(--line); border-radius: 10px; background: #fafbfd; font-weight: 800; font-size: 15px; cursor: pointer; }
+.letter.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+.letter.absent { font-size: 12px; padding: 0 8px; color: var(--muted); }
+.letter.absent.on { background: var(--bad); border-color: var(--bad); color: #fff; }
+.subject-note { width: 100%; border: 1.5px solid var(--line); border-radius: 12px; padding: 8px 10px; font: inherit; font-size: 14px; background: #fafbfd; resize: vertical; }
+.subject-note:focus { border-color: var(--blue); background: #fff; outline: none; }

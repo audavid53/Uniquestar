@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { supabase, fullName } from '../supabase.js';
-import { LIMITS, gradeOf, totalOf } from '../lib/grading.js';
-import { invalidField, mergeBoxes, num as n, fmt, toRow } from '../lib/scoreDrafts.js';
+import { LETTERS, LIMITS, gradeOf, hasLetterMarks, totalOf } from '../lib/grading.js';
+import { EXAM_DONE, invalidField, mergeBoxes, num as n, fmt, toRow } from '../lib/scoreDrafts.js';
 import { flush, pendingCount, pendingFor, queueScore, subscribe, syncStatus } from '../lib/scoreQueue.js';
 import { recall, remember } from '../lib/memory.js';
 
 const LABEL = { ca1: 'CA 1 (20)', ca2: 'CA 2 (20)', exam: 'Exam (60)' };
+const missed = (sc, k) => !!sc?.absent?.includes(k);
 
 export default function Scores({ ctx }) {
   const { cls, full, subjectIds, subjects: allSubjects, notify, profile } = ctx;
+  // pre-nursery and crèche: a letter for CA and exam, and a comment for each subject
+  const letters = cls.template_key === 'pre_nursery';
   const [scores, setScores] = useState(null); // null while this subject's marks load
   // marks are always for the current term (the admin moves the school to the next term)
   const currentTerm = ctx.currentTerm;
@@ -36,7 +39,7 @@ export default function Scores({ ctx }) {
     if (!subjectId || !students?.length) return;
     const want = `${currentTerm.id}|${subjectId}`;
     latest.current = want;
-    const { data, error } = await supabase.from('scores').select('student_id, ca1, ca2, exam')
+    const { data, error } = await supabase.from('scores').select('student_id, ca1, ca2, exam, absent, ca_grade, exam_grade, note')
       .eq('term_id', currentTerm.id).eq('subject_id', subjectId).in('student_id', students.map((s) => s.id));
     // A slow answer for a subject or term the teacher has already left must not fill this one's boxes.
     if (latest.current !== want) return;
@@ -53,8 +56,17 @@ export default function Scores({ ctx }) {
     return () => window.removeEventListener('online', loadScores);
   }, [offlineLoad, status, loadScores]);
 
-  function set(sid, k, raw) {
-    const boxes = { ...scores?.[sid], [k]: raw.replace(/[^\d.]/g, '') };
+  function set(sid, k, raw) { change(sid, { [k]: raw.replace(/[^\d.]/g, '') }); }
+  /** Missed this CA or exam: the box empties and the sheet shows "-". Tap again to undo. */
+  function toggleAbsent(sid, k) {
+    const sc = scores?.[sid] || {};
+    const absent = missed(sc, k) ? sc.absent.filter((x) => x !== k) : [...(sc.absent || []), k];
+    const clear = missed(sc, k) ? {} : (letters ? { [k === 'ca' ? 'ca_grade' : 'exam_grade']: '' } : { [k]: '' });
+    change(sid, { absent, ...clear });
+    flush();
+  }
+  function change(sid, patch) {
+    const boxes = { ...scores?.[sid], ...patch };
     setScores((p) => ({ ...p, [sid]: boxes }));
     if (invalidField(boxes)) return; // shown in red; kept out of the queue until it's fixed
     const ok = queueScore(toRow(boxes, { studentId: sid, termId: currentTerm.id, subjectId, userId: profile.id }));
@@ -71,7 +83,8 @@ export default function Scores({ ctx }) {
   if (!students.length) return <div className="empty">No children in {cls.name} yet.</div>;
   const marks = scores || {};
   const unsent = new Set(waitingHere ? waitingHere.split(',') : []);
-  const done = students.filter((s) => totalOf(marks[s.id]) !== null && n(marks[s.id]?.exam) !== null).length;
+  const examDone = (sc) => missed(sc, 'exam') || (letters ? !!sc?.exam_grade : n(sc?.exam) !== null);
+  const done = students.filter((s) => examDone(marks[s.id])).length;
 
   return (
     <>
@@ -83,7 +96,7 @@ export default function Scores({ ctx }) {
         ))}
       </div>
       <div className="summary"><div>
-        <b>{done} of {students.length}</b><span>children have exam marks in this subject</span>
+        <b>{done} of {students.length}</b><span>children have {letters ? 'an exam grade' : 'exam marks'} in this subject</span>
         <div className="progress"><i style={{ width: `${(100 * done) / students.length}%` }} /></div>
       </div></div>
       <SaveStatus waiting={waiting} status={status} offlineLoad={offlineLoad} onRetry={() => { flush(); loadScores(); }} />
@@ -91,6 +104,29 @@ export default function Scores({ ctx }) {
       <div className="card">
         {students.map((st) => {
           const sc = marks[st.id] || {};
+          const who = st.first_name || st.surname;
+          if (letters) {
+            return (
+              <div key={st.id} className="score-card">
+                <div className="score-top">
+                  <span className="name">{unsent.has(st.id) && <span className="dot warn" title="Not sent yet" />}{fullName(st) || st.surname}</span>
+                  {hasLetterMarks(sc) && <span className="result">✓</span>}
+                </div>
+                {[['ca', 'ca_grade', 'CA'], ['exam', 'exam_grade', 'Exam']].map(([k, field, label]) => (
+                  <div key={k} className="letters" role="group" aria-label={`${label} for ${who}`}>
+                    <span>{label}</span>
+                    {LETTERS.map((l) => (
+                      <button key={l} type="button" className={`letter ${sc[field] === l ? 'on' : ''}`} aria-pressed={sc[field] === l}
+                        onClick={() => { change(st.id, { [field]: sc[field] === l ? '' : l, absent: (sc.absent || []).filter((x) => x !== k) }); flush(); }}>{l}</button>
+                    ))}
+                    <button type="button" className={`letter absent ${missed(sc, k) ? 'on' : ''}`} aria-pressed={missed(sc, k)} onClick={() => toggleAbsent(st.id, k)}>Absent</button>
+                  </div>
+                ))}
+                <textarea className="subject-note" rows={2} maxLength={400} placeholder={`Comment on ${who.toLowerCase()} in this subject, e.g. can count from 1 to 10`}
+                  value={sc.note || ''} onChange={(e) => change(st.id, { note: e.target.value })} onBlur={() => flush()} aria-label={`Comment for ${who}`} />
+              </div>
+            );
+          }
           const total = totalOf(sc);
           const g = gradeOf(total);
           return (
@@ -102,11 +138,17 @@ export default function Scores({ ctx }) {
               <div className="boxes">
                 {['ca1', 'ca2', 'exam'].map((k) => {
                   const v = n(sc[k]);
+                  const away = missed(sc, k);
                   return (
-                    <label key={k}><span>{LABEL[k]}</span>
-                      <input inputMode="decimal" enterKeyHint="next" value={sc[k] ?? ''} className={v !== null && v > LIMITS[k] ? 'bad' : ''}
-                        onChange={(e) => set(st.id, k, e.target.value)} onBlur={() => leave(st.id)} aria-label={`${LABEL[k]} for ${st.first_name || st.surname}`} />
-                    </label>
+                    <div key={k} className="box">
+                      <label><span>{LABEL[k]}</span>
+                        <input inputMode="decimal" enterKeyHint="next" value={away ? '–' : sc[k] ?? ''} disabled={away} className={`${v !== null && v > LIMITS[k] ? 'bad' : ''} ${away ? 'away' : ''}`}
+                          onChange={(e) => set(st.id, k, e.target.value)} onBlur={() => leave(st.id)} aria-label={`${LABEL[k]} for ${who}`} />
+                      </label>
+                      <button type="button" className={`absent-toggle ${away ? 'on' : ''}`} aria-pressed={away} onClick={() => toggleAbsent(st.id, k)}>
+                        {away ? '✓ Absent' : 'Absent'}
+                      </button>
+                    </div>
                   );
                 })}
               </div>
@@ -115,6 +157,7 @@ export default function Scores({ ctx }) {
         })}
       </div>
       )}
+      <p className="note">{letters ? 'Tap a letter for CA and for the exam, and write a short comment for each child.' : 'A child who missed a CA or the exam: tap Absent under that box. It counts as 0 and shows “-” on the result sheet.'}</p>
       <p className="note">Marks are kept on this phone as you type and sent to the school by themselves, even after a lost connection.</p>
       {(() => {
         const i = subjects.findIndex((x) => x.id === subjectId);
@@ -158,7 +201,7 @@ function WhoHasRecorded({ cls, subjects, students, term, onPick }) {
       const ids = students.map((s) => s.id);
       const [t, sc] = await Promise.all([
         supabase.rpc('class_subject_teachers', { p_class: cls.id }),
-        supabase.from('scores').select('student_id, subject_id').eq('term_id', term.id).not('exam', 'is', null).in('student_id', ids),
+        supabase.from('scores').select('student_id, subject_id').eq('term_id', term.id).or(EXAM_DONE).in('student_id', ids),
       ]);
       if (!live) return;
       const teacher = Object.fromEntries((t.data || []).map((r) => [r.subject_id, r.teacher]));

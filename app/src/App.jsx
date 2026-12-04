@@ -17,6 +17,7 @@ import Admin from './pages/Admin.jsx';
 import { HEADS } from './roles.js';
 import { flush, pendingCount, startScoreSync } from './lib/scoreQueue.js';
 import { assignmentsFrom, leadTitle } from './lib/teaching.js';
+import { EXAM_DONE } from './lib/scoreDrafts.js';
 import { classProgress, pageForClass } from './lib/classProgress.js';
 
 const store = {
@@ -271,7 +272,7 @@ function useClassProgress(state, assignments, page, classId) {
       const ids = assignments.map((a) => a.cls.id);
       const [st, sc, sh] = await Promise.all([
         supabase.from('students').select('id, class_id').eq('active', true).in('class_id', ids),
-        supabase.from('scores').select('student_id, subject_id').eq('term_id', term.id).not('exam', 'is', null),
+        supabase.from('scores').select('student_id, subject_id').eq('term_id', term.id).or(EXAM_DONE),
         supabase.from('result_sheets').select('student_id, comment').eq('term_id', term.id).not('comment', 'is', null),
       ]);
       if (!live || st.error || sc.error || sh.error) return;

@@ -8,7 +8,7 @@ What it does
     analysis, comment, teacher)
   * reduces the subject table to the header + ONE prototype row whose cells hold
     {{subject}} {{ca1}} {{ca2}} {{exam}} {{total}} {{grade}} {{pos}}
-    (pre-nursery layout: {{subject}} {{ca}} {{exam}} {{remark}}); the app clones
+    (pre-nursery layout: {{subject}} {{ca}} {{exam}} {{note}}, the subject comment); the app clones
     that row once per subject
   * adds a passport-size (35x45) picture inside the empty photo frame, linked
     to word/media/passport.jpeg, which the app swaps per child
@@ -43,7 +43,7 @@ PERFORMANCE = {
 }
 SUBJECT_COLS = [
     (r"^CA\.?1", "ca1"), (r"^CA\.?2", "ca2"), (r"^CA$", "ca"), (r"^EXAM", "exam"),
-    (r"^TOTAL", "total"), (r"^GRADE", "grade"), (r"^CLASS", "pos"), (r"^COMMENT", "remark"),
+    (r"^TOTAL", "total"), (r"^GRADE", "grade"), (r"^CLASS", "pos"), (r"^COMMENT", "note"),
 ]
 
 # Photo frame "Rectangle 19": margin-left 407.25pt, top -31.5pt, 84.75 x 95.25pt.

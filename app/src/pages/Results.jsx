@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase, fullName, signedUrls } from '../supabase.js';
-import { GRADES, TRAITS, TRAIT_RATINGS, ageOn, computeClass, gradeOf, ordinal, remarkOf } from '../lib/grading.js';
+import { ABSENT, GRADES, TRAITS, TRAIT_RATINGS, ageOn, computeClass, computeLetters, gradeOf, hasLetterMarks, ordinal, remarkOf } from '../lib/grading.js';
 import { buildResultDocx, saveBlob } from '../lib/docx.js';
 import { blobToDataUrl, resultSheetsPdf } from '../lib/pdf.js';
 import TermPills from '../components/TermPills.jsx';
@@ -14,6 +14,8 @@ const fmt = (v) => (v === null || v === undefined || v === '' ? '' : String(Math
 
 export default function Results({ ctx }) {
   const { cls, terms, currentTerm, notify } = ctx;
+  // pre-nursery and crèche: letters and a comment per subject, no numbers or positions
+  const letters = cls.template_key === 'pre_nursery';
   const [termId, setTermId] = useState(currentTerm.id);
   const term = terms.find((t) => t.id === termId) || currentTerm;
   const [data, setData] = useState(null);
@@ -36,12 +38,14 @@ export default function Results({ ctx }) {
       supabase.from('result_sheets').select('*').eq('term_id', term.id).in('student_id', ids),
     ]) : [{ data: [] }, { data: [] }];
     const scores = {};
-    for (const r of sc.data || []) (scores[r.student_id] ||= {})[r.subject_id] = { ca1: r.ca1, ca2: r.ca2, exam: r.exam };
+    for (const r of sc.data || []) {
+      (scores[r.student_id] ||= {})[r.subject_id] = { ca1: r.ca1, ca2: r.ca2, exam: r.exam, absent: r.absent || [], ca_grade: r.ca_grade, exam_grade: r.exam_grade, note: r.note };
+    }
     setData({ teacherName: (lead.data || '').trim(), subjects: subs.data, students: studs.data, scores, sheets: Object.fromEntries((sh.data || []).map((r) => [r.student_id, r])) });
   }, [cls.id, term.id, notify]);
   useEffect(() => { load(); }, [load]);
 
-  const calc = useMemo(() => data && computeClass(data.students, data.subjects, data.scores), [data]);
+  const calc = useMemo(() => data && (letters ? computeLetters : computeClass)(data.students, data.subjects, data.scores), [data, letters]);
   useEffect(() => {
     if (!data || open) return;
     const last = recall(`child:${cls.id}`);
@@ -53,21 +57,28 @@ export default function Results({ ctx }) {
   async function sheet(st) {
     const sum = calc.perStudent[st.id];
     const sh = data.sheets[st.id] || {};
-    const rows = data.subjects.filter((sub) => sum.subjectTotals[sub.id] !== null).map((sub) => {
-      const sc = data.scores[st.id][sub.id];
-      const total = sum.subjectTotals[sub.id];
-      const grade = gradeOf(total);
-      return {
-        subject: sub.name, ca1: fmt(sc.ca1), ca2: fmt(sc.ca2), ca: fmt((n(sc.ca1) || 0) + (n(sc.ca2) || 0)), exam: fmt(sc.exam),
-        total: fmt(total), grade, remark: remarkOf(grade), pos: ordinal(calc.subjectPositions[sub.id][st.id]),
-      };
-    });
+    // a CA or exam the child missed prints as "-"
+    const mark = (sc, k, v) => (sc.absent?.includes(k) ? ABSENT : v);
+    const rows = letters
+      ? data.subjects.filter((sub) => hasLetterMarks(data.scores[st.id]?.[sub.id])).map((sub) => {
+        const sc = data.scores[st.id][sub.id];
+        return { subject: sub.name, ca: mark(sc, 'ca', sc.ca_grade || ''), exam: mark(sc, 'exam', sc.exam_grade || ''), note: sc.note || '' };
+      })
+      : data.subjects.filter((sub) => sum.subjectTotals[sub.id] !== null).map((sub) => {
+        const sc = data.scores[st.id][sub.id];
+        const total = sum.subjectTotals[sub.id];
+        const grade = gradeOf(total);
+        return {
+          subject: sub.name, ca1: mark(sc, 'ca1', fmt(sc.ca1)), ca2: mark(sc, 'ca2', fmt(sc.ca2)), exam: mark(sc, 'exam', fmt(sc.exam)),
+          total: fmt(total), grade, remark: remarkOf(grade), pos: ordinal(calc.subjectPositions[sub.id][st.id]),
+        };
+      });
     const fields = {
       name: fullName(st).toUpperCase(), class: cls.print_label, term: TERM_WORD[term.name] || term.name.toUpperCase(),
       session: term.session, reg_no: st.reg_no || '', days_absent: fmt(sh.days_absent), school_days: term.school_days ?? '',
       age: st.age || ageOn(st.date_of_birth, term.ends_on ? new Date(term.ends_on) : new Date()), sex: (st.sex || '').charAt(0),
       total_score: fmt(sum.total), average: fmt(sum.average), class_average: fmt(calc.classAverage),
-      overall_grade: cls.template_key === 'pre_nursery' && sum.grade ? `${sum.grade} - ${remarkOf(sum.grade)}` : sum.grade,
+      overall_grade: sum.grade,
       comment: sh.comment || '',
       // the class's own class/form teacher, as named in their profile; a typed name only when the class has none
       teacher: (data.teacherName || sh.teacher_name || '').toUpperCase(),
@@ -122,7 +133,7 @@ export default function Results({ ctx }) {
       <TermPills terms={terms} value={term.id} onChange={(id) => { setData(null); setTermId(id); }} />
       {calc && calc.ranked < data.students.length && <p className="hello">Some children still have no marks. <button className="link" onClick={() => ctx.go('scores')}>Go back to Enter scores</button></p>}
       <div className="summary">
-        <div><b>{calc.classAverage ?? '—'}</b><span>class average</span></div>
+        {!letters && <div><b>{calc.classAverage ?? '—'}</b><span>class average</span></div>}
         <div><b>{calc.ranked} of {data.students.length}</b><span>have marks</span></div>
       </div>
       <div className="card">
@@ -132,7 +143,7 @@ export default function Results({ ctx }) {
             <div key={st.id} className="row" onClick={() => setOpen(st)}>
               <div className="main">
                 <div className="name">{(fullName(st) || st.surname).toUpperCase()}</div>
-                <div className="sub">{p.subjectsTaken ? `Average ${fmt(p.average)}` : 'No marks yet'}{data.sheets[st.id]?.comment ? ' · ✓ comment done' : ' · comment to write'}</div>
+                <div className="sub">{p.subjectsTaken ? (letters ? `Grade ${p.grade || '—'} · ${p.subjectsTaken} of ${data.subjects.length} subjects` : `Average ${fmt(p.average)}`) : 'No marks yet'}{data.sheets[st.id]?.comment ? ' · ✓ comment done' : ' · comment to write'}</div>
               </div>
               {p.position && <div className="end"><b>{ordinal(p.position)}</b><div><span className={`tag ${p.grade === 'F' ? 'bad' : p.grade === 'A' ? 'ok' : ''}`}>{p.grade}</span></div></div>}
               <span className="chev">›</span>
@@ -149,14 +160,14 @@ export default function Results({ ctx }) {
           actions={<button className="btn btn-primary" onClick={() => saveBlob(preview.blob, preview.file)}>⬇ Download PDF</button>} />
       )}
 
-      {open && <ChildResult ctx={ctx} st={open} data={data} calc={calc} term={term} busy={busy}
+      {open && <ChildResult ctx={ctx} st={open} data={data} calc={calc} term={term} busy={busy} letters={letters}
         onDownload={(word) => downloadOne(open, word)} onClose={() => setOpen(null)}
         onSheet={(patch) => setData((d) => ({ ...d, sheets: { ...d.sheets, [open.id]: { ...(d.sheets[open.id] || {}), ...patch } } }))} />}
     </>
   );
 }
 
-function ChildResult({ ctx, st, data, calc, term, busy, onDownload, onClose, onSheet }) {
+function ChildResult({ ctx, st, data, calc, term, busy, letters, onDownload, onClose, onSheet }) {
   const { notify, flashSaved, profile } = ctx;
   const p = calc.perStudent[st.id];
   const sh = data.sheets[st.id] || {};
@@ -190,16 +201,21 @@ function ChildResult({ ctx, st, data, calc, term, busy, onDownload, onClose, onS
         <div className="row" style={{ cursor: 'default' }}>
           <div className="avatar" style={url ? { backgroundImage: `url(${url})` } : {}}>{!url && (st.first_name || '?').charAt(0)}</div>
           <div className="main">
-            <div className="name">{p.position ? `${ordinal(p.position)} of ${calc.ranked}` : 'Not ranked yet'}</div>
-            <div className="sub">Total {fmt(p.total) || '—'} · Average {fmt(p.average) || '—'} · Grade {p.grade || '—'}</div>
+            {letters ? <div className="name">Total grade {p.grade || '—'}</div> : <>
+              <div className="name">{p.position ? `${ordinal(p.position)} of ${calc.ranked}` : 'Not ranked yet'}</div>
+              <div className="sub">Total {fmt(p.total) || '—'} · Average {fmt(p.average) || '—'} · Grade {p.grade || '—'}</div>
+            </>}
           </div>
         </div>
 
         <div className="section-title">Marks</div>
         <table className="mini-table"><tbody>
-          {data.subjects.map((s) => (
-            <tr key={s.id}><td>{s.name}</td><td>{fmt(p.subjectTotals[s.id]) || '—'}</td><td><b>{gradeOf(p.subjectTotals[s.id])}</b></td></tr>
-          ))}
+          {data.subjects.map((s) => {
+            const sc = data.scores[st.id]?.[s.id] || {};
+            const missed = (sc.absent || []).length ? ` (absent: ${sc.absent.map((k) => ({ ca1: 'CA 1', ca2: 'CA 2', ca: 'CA', exam: 'exam' }[k])).join(', ')})` : '';
+            if (letters) return <tr key={s.id}><td>{s.name}{missed}</td><td>{sc.ca_grade || '—'}</td><td><b>{sc.exam_grade || '—'}</b></td></tr>;
+            return <tr key={s.id}><td>{s.name}{missed}</td><td>{fmt(p.subjectTotals[s.id]) || '—'}</td><td><b>{gradeOf(p.subjectTotals[s.id])}</b></td></tr>;
+          })}
         </tbody></table>
 
         <div className="section-title">Behaviour (A = best)</div>

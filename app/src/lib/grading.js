@@ -31,12 +31,46 @@ export function remarkOf(grade) {
   return GRADES.find((g) => g.grade === grade)?.remark ?? '';
 }
 
-/** Total of CA1 + CA2 + exam, or null when nothing has been entered. */
+/** What a missed CA or exam prints as. */
+export const ABSENT = '-';
+
+/** Total of CA1 + CA2 + exam, or null when nothing has been entered. A missed box counts as 0. */
 export function totalOf(score) {
   if (!score) return null;
   const parts = [score.ca1, score.ca2, score.exam].map(num);
-  if (parts.every((p) => p === null)) return null;
+  const missed = ['ca1', 'ca2', 'exam'].some((k) => score.absent?.includes(k));
+  if (parts.every((p) => p === null) && !missed) return null;
   return parts.reduce((a, p) => a + (p ?? 0), 0);
+}
+
+// ---------------------------------------------------------------- pre-nursery
+// No numbers: the teacher gives a letter for CA and for the exam. The sheet's TOTAL GRADE is the
+// average of those letters (A 5 … F 0), rounded: e.g. 7 As and 2 Bs make A, mostly Cs make C.
+export const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+const POINTS = { A: 5, B: 4, C: 3, D: 2, E: 1, F: 0 };
+
+export function letterAverage(letters) {
+  const pts = letters.filter((l) => l in POINTS).map((l) => POINTS[l]);
+  if (!pts.length) return '';
+  const avg = Math.round(pts.reduce((a, b) => a + b, 0) / pts.length);
+  return Object.keys(POINTS).find((l) => POINTS[l] === avg);
+}
+
+/** Has anything been entered for this subject (a letter, a comment, or a missed CA/exam)? */
+export const hasLetterMarks = (sc) => !!(sc && (sc.ca_grade || sc.exam_grade || sc.note || sc.absent?.length));
+
+/** Pre-nursery class: each child's grade from their letters, and how many subjects are done. */
+export function computeLetters(students, subjects, scores) {
+  const perStudent = {};
+  for (const st of students) {
+    const marks = subjects.map((sub) => scores[st.id]?.[sub.id]).filter(hasLetterMarks);
+    perStudent[st.id] = {
+      subjectsTaken: marks.length,
+      grade: letterAverage(marks.flatMap((m) => [m.ca_grade, m.exam_grade])),
+      total: null, average: null, position: null, subjectTotals: {},
+    };
+  }
+  return { perStudent, subjectPositions: {}, classAverage: null, ranked: Object.values(perStudent).filter((p) => p.subjectsTaken).length, letters: true };
 }
 
 export function ordinal(n) {

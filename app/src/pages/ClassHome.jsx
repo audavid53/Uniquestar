@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../supabase.js';
+import { EXAM_DONE } from '../lib/scoreDrafts.js';
 import { classDashboard } from '../lib/classProgress.js';
 
 /** My class: how far this class's results are, at a glance, and the one thing to do next. */
@@ -16,7 +17,7 @@ export default function ClassHome({ ctx }) {
       if (error) return notify(error.message);
       const ids = kids.map((k) => k.id);
       const [sc, sh] = ids.length ? await Promise.all([
-        supabase.from('scores').select('student_id, subject_id').eq('term_id', currentTerm.id).not('exam', 'is', null).in('student_id', ids),
+        supabase.from('scores').select('student_id, subject_id').eq('term_id', currentTerm.id).or(EXAM_DONE).in('student_id', ids),
         full ? supabase.from('result_sheets').select('student_id, comment').eq('term_id', currentTerm.id).in('student_id', ids) : { data: [] },
       ]) : [{ data: [] }, { data: [] }];
       if (!live) return;
