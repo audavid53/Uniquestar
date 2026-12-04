@@ -3,6 +3,8 @@ import { supabase } from '../supabase.js';
 import TeachPicker from '../components/TeachPicker.jsx';
 import { groupByClass, keyOf, normalise, parseKey } from '../lib/teaching.js';
 
+const ASK = <>Open each class you teach and tick <b>class teacher</b> (<b>form teacher</b> in JSS and SS) and/or your subjects there. Everything goes to the admin in one request.</>;
+
 /** Teacher lists everything they teach (classes, and subjects in each) and sends it in one request. */
 export default function MyClasses({ ctx, waiting }) {
   const { profile, classes, subjects, links, notify, reload } = ctx;
@@ -55,7 +57,7 @@ function AddTeaching({ ctx, onClose, onDone }) {
   const [picked, setPicked] = useState(new Set());
   const [busy, setBusy] = useState(false);
   // anything already in a class this teacher leads is covered, so don't send it again
-  const fresh = [...normalise(new Set([...held, ...picked]))].filter((k) => !held.has(k));
+  const fresh = [...normalise(new Set([...held, ...picked]), classes)].filter((k) => !held.has(k));
 
   async function send() {
     if (!fresh.length) return notify('Tick at least one class or subject.');
@@ -72,7 +74,7 @@ function AddTeaching({ ctx, onClose, onDone }) {
       <div className="sheet">
         <div className="grabber" />
         <div className="sheet-head sticky"><h3>What do you teach?</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
-        <p className="hello">Open each class you teach and tick <b>class teacher</b> or your subjects there. Everything goes to the admin in one request.</p>
+        <p className="hello">{ASK}</p>
         <TeachPicker classes={classes} subjects={subjects} value={picked} onChange={setPicked} fixed={held} />
         <button className="btn btn-primary fab-in-sheet" disabled={busy || !fresh.length} onClick={send}>
           {busy ? 'Sending…' : fresh.length ? `Send for approval (${fresh.length})` : 'Tick what you teach'}

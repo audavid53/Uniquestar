@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { supabase, fullName } from '../supabase.js';
 import { functionError } from '../lib/functionError.js';
 import TeachPicker from '../components/TeachPicker.jsx';
-import { groupByClass, holders, keyOf, normalise, parseKey, summary } from '../lib/teaching.js';
+import { groupByClass, holders, isSecondary, keyOf, leadTitle, normalise, parseKey, summary } from '../lib/teaching.js';
 
 export const DUTIES = {
   finance: 'Financial administrator',
@@ -12,7 +12,7 @@ export const DUTIES = {
   head_secondary: 'Head of Secondary',
 };
 const DUTY_HELP = {
-  finance: 'School fees for every family',
+  finance: 'Finance, parent messages and letters',
   digital: "Children's photos in every class",
   head_nursery: 'Subject lists for Crèche to Transition',
   head_primary: 'Subject lists for Grade 1 to 5',
@@ -228,7 +228,7 @@ function TeacherSheet({ person, rows, classes, subjects, notify, onClose, onSave
   const pending = rows.filter((r) => !r.approved).length;
   async function save() {
     setBusy(true);
-    const items = [...normalise(picked)].map(parseKey);
+    const items = [...normalise(picked, classes)].map(parseKey);
     const { error } = await supabase.rpc('admin_set_assignments', { p_teacher: person.id, p_items: items });
     setBusy(false);
     if (error) return notify(error.message);
@@ -253,10 +253,11 @@ function ByClass({ classes, subjects, links, people, nameOf, notify, onChanged }
   const [classId, setClassId] = useState(classes[0]?.id);
   const [busy, setBusy] = useState('');
   const cls = classes.find((c) => c.id === classId);
-  const lines = [{ id: null, name: 'Class teacher' }, ...subjects.filter((s) => s.class_id === classId)];
+  const lead = leadTitle(cls);
+  const lines = [{ id: null, name: lead }, ...subjects.filter((s) => s.class_id === classId)];
 
   async function assign(subjectId, teacherId) {
-    const label = subjectId ? subjects.find((s) => s.id === subjectId)?.name : 'class teacher';
+    const label = subjectId ? subjects.find((s) => s.id === subjectId)?.name : lead.toLowerCase();
     const current = holders(links, classId, subjectId);
     if (current.length && !window.confirm(teacherId
       ? `Give ${cls.name} ${label} to ${nameOf(teacherId)}? ${current.map(nameOf).join(', ')} will no longer have it.`
@@ -282,9 +283,9 @@ function ByClass({ classes, subjects, links, people, nameOf, notify, onChanged }
           const value = who.length === 1 ? who[0] : who.length ? 'several' : '';
           return (
             <label key={l.id || 'class'} className="field assign">
-              <span>{l.id ? l.name : <b>Class teacher</b>}</span>
+              <span>{l.id ? l.name : <b>{lead}</b>}</span>
               <select value={value} disabled={busy === (l.id || 'class')} onChange={(e) => assign(l.id, e.target.value)}>
-                <option value="">{l.id ? '— nobody yet —' : '— no class teacher —'}</option>
+                <option value="">{l.id ? '— nobody yet —' : `— no ${lead.toLowerCase()} —`}</option>
                 {who.length > 1 && <option value="several" disabled>{who.map(nameOf).join(', ')}</option>}
                 {people.map((p) => <option key={p.id} value={p.id}>{p.full_name || '(no name)'}</option>)}
               </select>
@@ -292,7 +293,9 @@ function ByClass({ classes, subjects, links, people, nameOf, notify, onChanged }
           );
         })}
       </div>
-      <p className="note">The class teacher already covers every subject; a subject teacher is only needed when someone else teaches it.</p>
+      <p className="note">{isSecondary(cls)
+        ? 'The form teacher cross-checks the class list, parents and scores and writes the comments. Give each subject to the teacher who teaches it (the form teacher can hold subjects too).'
+        : 'The class teacher already covers every subject; a subject teacher is only needed when someone else teaches it.'}</p>
     </>
   );
 }

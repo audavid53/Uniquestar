@@ -1,16 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase, fullName, signedUrls } from '../supabase.js';
-import { TRAITS, TRAIT_RATINGS, ageOn, computeClass, gradeOf, ordinal, remarkOf } from '../lib/grading.js';
-import { buildResultDocx, saveBlob, zipFiles } from '../lib/docx.js';
+import { GRADES, TRAITS, TRAIT_RATINGS, ageOn, computeClass, gradeOf, ordinal, remarkOf } from '../lib/grading.js';
+import { buildResultDocx, saveBlob } from '../lib/docx.js';
+import { blobToDataUrl, resultSheetsPdf } from '../lib/pdf.js';
 import TermPills from '../components/TermPills.jsx';
 import { recall, remember } from '../lib/memory.js';
+import { leadTitle } from '../lib/teaching.js';
 
 const TERM_WORD = { '1st Term': 'FIRST TERM', '2nd Term': 'SECOND TERM', '3rd Term': 'THIRD TERM' };
 const n = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
 const fmt = (v) => (v === null || v === undefined || v === '' ? '' : String(Math.round(Number(v) * 100) / 100));
 
 export default function Results({ ctx }) {
-  const { cls, terms, currentTerm, notify, profile } = ctx;
+  const { cls, terms, currentTerm, notify } = ctx;
   const [termId, setTermId] = useState(currentTerm.id);
   const term = terms.find((t) => t.id === termId) || currentTerm;
   const [data, setData] = useState(null);
@@ -20,9 +22,10 @@ export default function Results({ ctx }) {
   const [busy, setBusy] = useState('');
 
   const load = useCallback(async () => {
-    const [subs, studs] = await Promise.all([
+    const [subs, studs, lead] = await Promise.all([
       supabase.from('subjects').select('*').eq('class_id', cls.id).order('sort_order'),
       supabase.from('students').select('*').eq('class_id', cls.id).eq('active', true).order('surname').order('first_name'),
+      supabase.rpc('class_teacher_name', { p_class: cls.id }),
     ]);
     if (subs.error || studs.error) return notify((subs.error || studs.error).message);
     const ids = studs.data.map((s) => s.id);
@@ -32,7 +35,7 @@ export default function Results({ ctx }) {
     ]) : [{ data: [] }, { data: [] }];
     const scores = {};
     for (const r of sc.data || []) (scores[r.student_id] ||= {})[r.subject_id] = { ca1: r.ca1, ca2: r.ca2, exam: r.exam };
-    setData({ subjects: subs.data, students: studs.data, scores, sheets: Object.fromEntries((sh.data || []).map((r) => [r.student_id, r])) });
+    setData({ teacherName: (lead.data || '').trim(), subjects: subs.data, students: studs.data, scores, sheets: Object.fromEntries((sh.data || []).map((r) => [r.student_id, r])) });
   }, [cls.id, term.id, notify]);
   useEffect(() => { load(); }, [load]);
 
@@ -44,7 +47,8 @@ export default function Results({ ctx }) {
     if (st) setOpenRaw(st);
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function build(st) {
+  /** Everything printed on one child's result sheet. */
+  async function sheet(st) {
     const sum = calc.perStudent[st.id];
     const sh = data.sheets[st.id] || {};
     const rows = data.subjects.filter((sub) => sum.subjectTotals[sub.id] !== null).map((sub) => {
@@ -63,30 +67,40 @@ export default function Results({ ctx }) {
       total_score: fmt(sum.total), average: fmt(sum.average), class_average: fmt(calc.classAverage),
       overall_grade: cls.template_key === 'pre_nursery' && sum.grade ? `${sum.grade} - ${remarkOf(sum.grade)}` : sum.grade,
       comment: sh.comment || '',
-      teacher: (sh.teacher_name || profile.full_name || '').toUpperCase(),
+      // the class's own class/form teacher, as named in their profile; a typed name only when the class has none
+      teacher: (data.teacherName || sh.teacher_name || '').toUpperCase(),
       ...Object.fromEntries(TRAITS.map(([k]) => [k, sh.traits?.[k] || ''])),
     };
     let photo = null;
     if (st.photo_path) photo = (await supabase.storage.from('photos').download(st.photo_path)).data || null;
-    return buildResultDocx({ templateKey: cls.template_key, fields, rows, photo });
+    return { templateKey: cls.template_key, fields, rows, photo };
   }
-  const fileName = (st) => `${cls.name} - ${fullName(st).toUpperCase()}.docx`.replace(/[\\/:*?"<>|]/g, '');
+  const baseName = (st) => `${cls.name} - ${fullName(st).toUpperCase()}`.replace(/[\\/:*?"<>|]/g, '');
+  const pdfOf = async (sheets, title) => resultSheetsPdf(
+    await Promise.all(sheets.map(async (x) => ({ ...x, photo: x.photo ? await blobToDataUrl(x.photo) : null }))),
+    { grades: GRADES, traits: TRAITS, title });
 
-  async function downloadOne(st) {
+  async function downloadOne(st, word) {
     setBusy('Preparing…');
-    try { saveBlob(await build(st), fileName(st)); } catch (e) { notify(e.message); }
+    try {
+      const s = await sheet(st);
+      if (word) saveBlob(await buildResultDocx(s), `${baseName(st)}.docx`);
+      else saveBlob(await pdfOf([s], baseName(st)), `${baseName(st)}.pdf`);
+    } catch (e) { notify(e.message); }
     setBusy('');
   }
   async function downloadAll() {
     const ready = data.students.filter((s) => calc.perStudent[s.id].subjectsTaken);
     if (!ready.length) return notify('No marks have been entered yet.');
     try {
-      const files = [];
+      const sheets = [];
       for (const [i, st] of ready.entries()) {
         setBusy(`Preparing ${i + 1} of ${ready.length}…`);
-        files.push({ name: fileName(st), blob: await build(st) });
+        sheets.push(await sheet(st));
       }
-      saveBlob(await zipFiles(files), `${cls.name} results ${term.name} ${term.session}.zip`.replace(/\//g, '-'));
+      setBusy('Making the PDF…');
+      const name = `${cls.name} results ${term.name} ${term.session}`.replace(/\//g, '-');
+      saveBlob(await pdfOf(sheets, name), `${name}.pdf`);
     } catch (e) { notify(e.message); }
     setBusy('');
   }
@@ -120,11 +134,12 @@ export default function Results({ ctx }) {
         })}
       </div>
       <p className="hello">Tap a child to write their comment and behaviour.</p>
+      <TeacherLine ctx={ctx} name={data.teacherName} />
       {busy && <p className="note">{busy}</p>}
-      <button className="btn btn-primary fab" disabled={!!busy} onClick={downloadAll}>⬇ Download whole class</button>
+      <button className="btn btn-primary fab" disabled={!!busy} onClick={downloadAll}>⬇ Download whole class (PDF)</button>
 
       {open && <ChildResult ctx={ctx} st={open} data={data} calc={calc} term={term} busy={busy}
-        onDownload={() => downloadOne(open)} onClose={() => setOpen(null)}
+        onDownload={(word) => downloadOne(open, word)} onClose={() => setOpen(null)}
         onSheet={(patch) => setData((d) => ({ ...d, sheets: { ...d.sheets, [open.id]: { ...(d.sheets[open.id] || {}), ...patch } } }))} />}
     </>
   );
@@ -195,14 +210,31 @@ function ChildResult({ ctx, st, data, calc, term, busy, onDownload, onClose, onS
         <div className="two">
           <label className="field"><span>Days absent</span>
             <input inputMode="numeric" value={sh.days_absent ?? ''} onChange={(e) => onSheet({ days_absent: e.target.value.replace(/\D/g, '') })} onBlur={(e) => save({ days_absent: e.target.value })} /></label>
-          <label className="field"><span>Teacher's name</span>
-            <input className="caps" value={sh.teacher_name ?? profile.full_name ?? ''} onChange={(e) => onSheet({ teacher_name: e.target.value.toUpperCase() })} onBlur={(e) => save({ teacher_name: e.target.value.toUpperCase() })} /></label>
+          {data.teacherName ? (
+            <div className="field"><span>Teacher on the sheet</span><b className="caps">{data.teacherName}</b></div>
+          ) : (
+            <label className="field"><span>Teacher's name (this class has no {leadTitle(ctx.cls).toLowerCase()} yet)</span>
+              <input className="caps" value={sh.teacher_name ?? ''} onChange={(e) => onSheet({ teacher_name: e.target.value.toUpperCase() })} onBlur={(e) => save({ teacher_name: e.target.value.toUpperCase() })} /></label>
+          )}
         </div>
         <div className="two" style={{ marginTop: 6 }}>
-          <button className="btn btn-soft" disabled={!p.subjectsTaken || !!busy} onClick={onDownload}>{busy || '⬇ Download'}</button>
+          <button className="btn btn-soft" disabled={!p.subjectsTaken || !!busy} onClick={() => onDownload(false)}>{busy || '⬇ Download PDF'}</button>
           <button className="btn btn-primary" onClick={done}>Done ✓</button>
         </div>
+        {p.subjectsTaken > 0 && <p className="note"><button className="link" disabled={!!busy} onClick={() => onDownload(true)}>Word copy (.docx)</button></p>}
       </div>
     </div>
+  );
+}
+
+/** Whose name prints as TEACHER, and where to change it. */
+function TeacherLine({ ctx, name }) {
+  const lead = leadTitle(ctx.cls).toLowerCase();
+  if (!name) return <p className="note" style={{ textAlign: 'left' }}>{ctx.cls.name} has no approved {lead} yet, so type the teacher's name on each child's result. The admin assigns the {lead} under Admin.</p>;
+  return (
+    <p className="note" style={{ textAlign: 'left' }}>
+      Result sheets are signed by the {lead}: <b>{name}</b>.{' '}
+      {ctx.full && !ctx.isAdmin ? <>To change how your name is written, open <button className="link" onClick={() => ctx.go('profile')}>My profile</button>.</> : 'The teacher can change how their name is written in their profile.'}
+    </p>
   );
 }

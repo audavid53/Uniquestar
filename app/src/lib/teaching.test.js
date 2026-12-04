@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assignmentsFrom, groupByClass, holders, lineKey, normalise, parseKey, summary } from './teaching.js';
+import { assignmentsFrom, groupByClass, holders, leadTitle, lineKey, normalise, parseKey, summary } from './teaching.js';
 
 const classes = [{ id: 'ss1', name: 'SS 1', sort_order: 2 }, { id: 'jss1', name: 'JSS 1', sort_order: 1 }];
 const subjects = [
@@ -40,6 +40,18 @@ test('summary reads naturally', () => {
 test('class teacher covers that class subjects', () => {
   const out = normalise(new Set([lineKey('ss1', null), lineKey('ss1', 'bio'), lineKey('jss1', 'jsci')]));
   assert.deepEqual([...out].sort(), [lineKey('jss1', 'jsci'), lineKey('ss1', null)].sort());
+});
+
+test('secondary has a form teacher who keeps their subjects', () => {
+  const sec = [{ id: 'ss2', name: 'SS 2', sort_order: 3, section: 'ss' }, { id: 'g3', name: 'Grade 3', sort_order: 0, section: 'primary' }];
+  const subs = [{ id: 'math', class_id: 'ss2', name: 'MATHEMATICS', sort_order: 1 }, { id: 'eng', class_id: 'g3', name: 'ENGLISH', sort_order: 1 }];
+  const out = normalise(new Set([lineKey('ss2', null), lineKey('ss2', 'math'), lineKey('g3', null), lineKey('g3', 'eng')]), sec);
+  assert.deepEqual([...out].sort(), [lineKey('g3', null), lineKey('ss2', null), lineKey('ss2', 'math')].sort());
+  const r = [{ class_id: 'ss2', subject_id: null, approved: true }, { class_id: 'ss2', subject_id: 'math', approved: true }, { class_id: 'g3', subject_id: null, approved: true }];
+  assert.deepEqual(groupByClass(r, sec, subs).map((g) => g.lines.map((l) => l.label)), [['Class teacher (all subjects)'], ['Form teacher (class list, scores and comments)', 'MATHEMATICS']]);
+  assert.equal(summary(r, sec, subs), 'Grade 3 class teacher · SS 2 form teacher · Mathematics (SS 2)');
+  assert.equal(leadTitle(sec[0]), 'Form teacher');
+  assert.equal(leadTitle(sec[1]), 'Class teacher');
 });
 
 test('holders lists approved teachers of one line', () => {

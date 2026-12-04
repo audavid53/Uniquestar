@@ -2,17 +2,21 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './supabase.js';
 import AuthFlow from './pages/Auth.jsx';
 import MyClasses from './pages/MyClasses.jsx';
+import Profile from './pages/Profile.jsx';
 import ClassHome from './pages/ClassHome.jsx';
 import Children from './pages/Children.jsx';
 import Scores from './pages/Scores.jsx';
 import Results from './pages/Results.jsx';
-import Fees from './pages/Fees.jsx';
+import Finance from './pages/Finance.jsx';
+import Messages from './pages/Messages.jsx';
+import Documents from './pages/Documents.jsx';
+import ConfirmPayment from './components/ConfirmPayment.jsx';
 import Photos from './pages/Photos.jsx';
 import Subjects from './pages/Subjects.jsx';
 import Admin from './pages/Admin.jsx';
 import { HEADS } from './roles.js';
 import { flush, pendingCount, startScoreSync } from './lib/scoreQueue.js';
-import { assignmentsFrom } from './lib/teaching.js';
+import { assignmentsFrom, leadTitle } from './lib/teaching.js';
 import { classProgress, pageForClass } from './lib/classProgress.js';
 
 const store = {
@@ -29,13 +33,31 @@ const CLASS_PAGES = {
 };
 // school-wide duties
 const SCHOOL_PAGES = {
-  fees: { icon: '💳', label: 'School fees', role: 'finance' },
+  fees: { icon: '💰', label: 'Finance', role: 'finance' },
+  messages: { icon: '💬', label: 'Parent messages', role: 'finance' },
+  documents: { icon: '📝', label: 'Letters & documents', role: 'finance' },
   photos: { icon: '📷', label: 'Photos', role: 'digital' },
   subjects: { icon: '📚', label: 'Subject lists', role: 'head' },
   admin: { icon: '⚙️', label: 'Admin', role: 'admin' },
 };
 
 export default function App() {
+  // The proprietress's confirmation link (#/confirm/<token>) works without signing in.
+  const confirm = window.location.hash.match(/^#\/confirm\/([\w-]+)/);
+  if (confirm) return <ConfirmScreen token={confirm[1]} />;
+  return <SignedIn />;
+}
+
+function ConfirmScreen({ token }) {
+  return (
+    <div className="app">
+      <TopBar title="Confirm payment" sub="Unique Star International School" />
+      <main className="page"><ConfirmPayment token={token} /></main>
+    </div>
+  );
+}
+
+function SignedIn() {
   const [session, setSession] = useState(undefined);
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -95,7 +117,7 @@ function Shell({ session }) {
   const current = assignments.find((a) => a.cls.id === classId) || assignments[0];
   const classPages = current ? Object.keys(CLASS_PAGES).filter((k) => current.full || !CLASS_PAGES[k].full) : [];
   const schoolPages = state ? Object.keys(SCHOOL_PAGES).filter((k) => has(SCHOOL_PAGES[k].role)) : [];
-  const allowed = [...classPages, ...schoolPages, 'myclasses'];
+  const allowed = [...classPages, ...schoolPages, 'myclasses', 'profile'];
   const shownPage = allowed.includes(page) ? page
     : CLASS_PAGES[page] && classPages.includes('scores') ? 'scores'
     : classPages[0] || schoolPages[0] || 'myclasses';
@@ -130,7 +152,7 @@ function Shell({ session }) {
 
   const ctx = { ...baseCtx, cls: current?.cls, full: current?.full, subjectIds: current?.subjectIds };
   const isClassPage = !!CLASS_PAGES[shownPage];
-  const title = CLASS_PAGES[shownPage]?.label.replace(/^\d\. /, '') || SCHOOL_PAGES[shownPage]?.label || 'My classes';
+  const title = CLASS_PAGES[shownPage]?.label.replace(/^\d\. /, '') || SCHOOL_PAGES[shownPage]?.label || (shownPage === 'profile' ? 'My profile' : 'My classes');
   const sub = isClassPage ? `${current.cls.name} · ${term?.name || ''}` : `${term?.name || ''} ${term?.session || ''}`;
 
   return (
@@ -144,11 +166,14 @@ function Shell({ session }) {
         {shownPage === 'children' && <Children key={current.cls.id} ctx={ctx} />}
         {shownPage === 'scores' && <Scores key={current.cls.id} ctx={ctx} />}
         {shownPage === 'results' && <Results key={current.cls.id} ctx={ctx} />}
-        {shownPage === 'fees' && <Fees ctx={ctx} />}
+        {shownPage === 'fees' && <Finance ctx={ctx} />}
+        {shownPage === 'messages' && <Messages ctx={ctx} />}
+        {shownPage === 'documents' && <Documents ctx={ctx} />}
         {shownPage === 'photos' && <Photos ctx={ctx} />}
         {shownPage === 'subjects' && <Subjects ctx={ctx} />}
         {shownPage === 'admin' && <Admin ctx={ctx} />}
         {shownPage === 'myclasses' && <MyClasses ctx={ctx} />}
+        {shownPage === 'profile' && <Profile ctx={ctx} />}
       </main>
 
       <div className={`drawer-bg ${menu ? 'open' : ''}`} onClick={() => setMenu(false)} />
@@ -180,6 +205,7 @@ function Shell({ session }) {
         )}
         <div className="drawer-sec">
           <span>Account</span>
+          <button className={`drawer-item ${shownPage === 'profile' ? 'on' : ''}`} onClick={() => go('profile')}><span className="i">👤</span>My profile</button>
           <button className={`drawer-item ${shownPage === 'myclasses' ? 'on' : ''}`} onClick={() => go('myclasses')}><span className="i">🗂️</span>My classes</button>
           <button className="drawer-item" onClick={signOut}><span className="i">🚪</span>Sign out</button>
         </div>
@@ -220,7 +246,7 @@ function ClassDock({ assignments, current, progress, onPick }) {
               <li key={a.cls.id} role="option" aria-selected={on}>
                 <button className={on ? 'on' : ''} onClick={() => { setOpen(false); if (!on) onPick(a); }}>
                   <b>{a.cls.name}</b>
-                  <small>{a.full ? 'Class teacher' : 'Subject teacher'}</small>
+                  <small>{a.full ? leadTitle(a.cls) : 'Subject teacher'}</small>
                   <span className={`tag ${q?.done ? 'ok' : q ? 'warn' : ''}`}>{q ? `${q.done ? '✓ ' : ''}${q.label}` : '…'}</span>
                 </button>
               </li>

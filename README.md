@@ -8,20 +8,55 @@ Everything is behind the **☰ menu**; each screen has one main button.
 
 1. **Check children** (class teacher) - names, boy/girl, age, reg. no, parents' WhatsApp numbers.
 2. **Enter scores** - pick a subject, type CA 1 (/20), CA 2 (/20), Exam (/60). Totals and grades appear instantly and save by themselves. Subject teachers only see their subjects.
-3. **Results & comments** (class teacher) - class ranked by average with the class average; per child: comment, behaviour, days absent, **Download result** on the school's Word template. **Download whole class** gives a .zip. Any term can be chosen.
+3. **Results & comments** (class teacher) - class ranked by average with the class average; per child: comment, behaviour, days absent, **Download PDF** of the result sheet on the school letterhead (a Word copy is still offered). **Download whole class** gives one PDF, a page per child. Any term can be chosen.
 
 A teacher can teach any number of classes, as class teacher in some and subject teacher in others (*My classes*); an admin approves each.
+The **TEACHER** on a result sheet is always the class's approved class teacher (form teacher in JSS/SS), written as in their profile; each teacher sets how their name appears under **☰ → My profile** (also phone and password).
+In **JSS and SS** the class lead is the **form teacher**: they cross-check the class list, parents and every subject's scores, write the comments and print the result sheets, and tick the subjects they teach as well (subject teachers enter their own scores).
 
 **Staff duties** (given by an admin under Admin -> Staff):
 
 | Duty | Sees |
 | --- | --- |
-| Financial administrator | **School fees** for every family: balances, payments, bills, WhatsApp reminders |
+| Financial administrator | **💰 Finance**, **💬 Parent messages** and **📝 Letters & documents** (see below) |
 | Digital administrator | **Photos** for every class: bulk upload, Drive import, re-frame; passport crop with blue background |
 | Head of Nursery / Grade / Secondary | **Subject lists** for the classes in their section |
 | Administrator | Everything, plus approving teachers, staff duties and terms |
 
 The app can be added to a phone's home screen (web-app manifest with the school crest).
+
+## Finance
+
+Laid out like the *Fees Ledger* sheet: per family, the term's fees after discount, **last term's outstanding**, total due, paid and balance.
+
+* The top cards show what has been collected, what is left, and how much of **last term's outstanding** is still unpaid.
+* Filters: **Follow up** (who to chase first: owing last term, below 60% of fees, longest since a reminder), **Owe last term**, **Below 60%**, **Owing**, **Paid**, **WhatsApp payments**. Any list downloads as a PDF.
+* **＋ Record a payment** → pick the family → type the amount, choose **Cash / Transfer / POS**, save. The new balance shows before saving. Payments clear last term's outstanding first.
+* Each family also has **Remind** (WhatsApp reminder from the library), **Breakdown** (fees breakdown PDF, download or send), **History** (notes, promises to pay, every message sent) and **Bill & contacts**.
+
+### Payments sent on WhatsApp
+
+1. A parent sends a receipt (picture or PDF) or a message such as "I have paid 50k" to the school's WhatsApp number (Evolution API instance **uniquestar**).
+2. Gemini reads it: amount, date, method, reference, payer, and whether the money went to the school's account. The family is matched by WhatsApp number, then by surname. Possible duplicates are flagged.
+3. Clear cases go straight to the **proprietress on WhatsApp** with a summary and a link. Anything unsure waits under *Finance → WhatsApp payments* for the office to choose the family / fix the amount and press *Send to the proprietress*.
+4. The link (`#/confirm/<token>`, no login, valid 14 days) shows the receipt, the balance before and after, and the **parent's confirmation message** built from the template in the fees skill. She can edit it, then **Confirm payment and send**: the payment is recorded and the message goes to the parent from the school number. Or *This money has not come in*.
+
+Payments recorded at the office can be sent to her the same way (*Send to proprietress to approve*). An admin can also confirm in the app.
+
+## Parent messages
+
+A growing library of message types (fees packet, fees breakdown, payment confirmation, reminder, end of year, general, and any new type staff add). Each has a body with `{{placeholders}}` (a line whose placeholder is empty is left out), optional attachments (the family's fees breakdown PDF, or files from *School PDFs*, optionally only for JSS 3 / SS 3), and optionally a **skill**: instructions Gemini follows to personalise each family's message. *＋ New message type* can be drafted by Gemini from a sentence.
+
+**Send** → choose who (everyone, owing, owe last term, below 60%, a class, or picked families; main parent or both) → review and edit every draft → send a sample to the proprietress → send. Messages go one at a time through Evolution API and are logged under *History*.
+
+## Letters & documents
+
+**＋ New document** starts from a template; each one previews as you type, downloads as a PDF for printing, or goes on WhatsApp to a family, the proprietress or any number.
+
+* **Letter** — free text on the letterhead (or drafted by Gemini).
+* **Transfer certificate** — pick the child: name, sex, date of birth (also written in words), parents, reg. no., class, next class and the fees position fill in; add admission date, reason for leaving, conduct and remarks. Numbered TC/<year>/<nnn> (never reused), framed, with the crest watermark of the result sheets, the passport photo, and signature lines for the class/form teacher and the proprietress plus a place for the school stamp.
+
+New templates go in `app/src/lib/docTemplates.js`. *School PDFs* holds files to attach to messages (newsletter, fee schedules…).
 
 ## Architecture
 
@@ -30,11 +65,16 @@ app/                       React + Vite single-page app (static hosting)
   public/templates/*.docx  result sheets prepared from the school's Word files
   src/lib/grading.js       grading scheme, totals, positions, class average (unit-tested)
   src/lib/docx.js          fills a template in the browser (JSZip)
+  src/lib/pdf.js           PDFs on the letterhead: letters, fees breakdowns, result sheets, lists (pdfmake)
+  src/lib/fees.js          fee arithmetic: bill, last-term outstanding, 60% rule, follow-up order (unit-tested)
+  src/lib/messages.js      message templates and placeholders (unit-tested)
   src/lib/photo.js         passport crop
 supabase/migrations/       schema, row-level security, reference data
 supabase/functions/import-drive-photo/   fetches a Drive photo, crops to passport size, stores it
+supabase/functions/whatsapp/             Evolution API webhook + sending, Gemini, payment confirmation links
 scripts/prepare_templates.py             turns the school's .docx into fill-in templates
 scripts/build_seed.py                    fees-ledger snapshot -> seed SQL (data kept out of git)
+scripts/make_letterhead.py               letterhead images for PDFs from the school's letterhead .docx
 ```
 
 **Supabase project:** `uniquestar` (`yudxtsirkpmhneyfjkyi`, eu-west-2).
@@ -75,6 +115,20 @@ npm run build    # static site in app/dist
 ```
 
 Optional `app/.env` overrides: `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`.
+
+## WhatsApp and Gemini set-up
+
+The `whatsapp` function is deployed with JWT verification off (it checks every caller itself: staff login, the confirmation-link token, or the webhook secret). Function secrets (Supabase → Edge Functions → Secrets):
+
+| Secret | |
+| --- | --- |
+| `EVOLUTION_API_URL` | Evolution API server address |
+| `EVOLUTION_API_KEY` | its API key |
+| `EVOLUTION_INSTANCE` | optional, defaults to `uniquestar` (no other instance is allowed) |
+| `GEMINI_API_KEY` | Google AI Studio key |
+| `GEMINI_MODEL` | optional, defaults to `gemini-flash-latest` |
+
+Then, signed in as an admin: **Finance → Settings → Send incoming messages to the app** (registers the webhook with Evolution), check the proprietress's number, bank details, resumption/pay-off dates and the app's web address (used in the confirmation link). Upload the newsletter and fee schedules under **Letters & documents → School PDFs** so message types can attach them. Settings and fees data live only in Supabase, not in git.
 
 ## Importing photos
 Either:
