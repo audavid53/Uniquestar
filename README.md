@@ -50,11 +50,23 @@ When a parent sends a receipt and *auto thank-you* is on, they get a short reply
 
 Payments recorded at the office can be sent to her the same way (*Send to proprietress to approve*). A super admin can also confirm in the app.
 
+**Receipts that did not come through.** *📎 Upload receipt* (beside *＋ Record a payment*, and under *WhatsApp payments*) takes a picture, screenshot or PDF of a receipt: Gemini reads it and it joins the list like a WhatsApp receipt. *🔄 Check for missed messages* (WhatsApp payments, and the message log) reads the last 24 hours from the WhatsApp server again and handles anything the webhook missed (the server was down) or could not read (Gemini busy: it tries again, then a lighter model, and the message is marked *Not read yet*). A caption the parent edits arrives as a separate locked message; it leads back to the picture, which is read instead.
+
 ## Parent messages
 
 A growing library of message types (fees packet, fees breakdown, payment confirmation, reminder, end of year, general, and any new type staff add). Each has a body with `{{placeholders}}` (a line whose placeholder is empty is left out), optional attachments (the family's fees breakdown PDF, or files from *School PDFs*, optionally only for JSS 3 / SS 3), and optionally a **skill**: instructions Gemini follows to personalise each family's message. *＋ New message type* can be drafted by Gemini from a sentence.
 
+**Reply**: in *Sent & received*, tap a parent's message. Gemini drafts a reply from the conversation and the family's facts (children, fees, balance; say what it should say if you like); edit it and *Send on WhatsApp*.
+
 **Send** → choose who (everyone, owing, owe last term, below 60%, a class, or picked families; both parents by default, or the main parent only) → review and edit every draft → send a sample to the proprietress → send. Messages go one at a time through Evolution API and are logged under *History*.
+
+## Families & staff
+
+For finance staff and admins (*☰ → Families & staff*). Every family with both parents' names and numbers (📞 call or WhatsApp from the card) and its children by class; search by parent, child or number, or pick a class. Parents' details are edited here; a child's own details stay with the class teacher.
+
+* **A family that leaves**: *This family has left the school…* with the date and a reason. It moves to *Left the school*: its children leave the class lists, it is left out of messages to all families (it still gets *owing* reminders), and names, numbers and payments stay. *Back at school* brings the same children back.
+* **Staff** (admins): everyone with an account, their phone, what they teach and their duties. *This person has left the school…* takes away their classes, subjects and duties (so they no longer see any pupil) and keeps their name and number under *Staff who left*. Super admins cannot be marked.
+* Every list downloads as a **PDF** or a **CSV** for Excel.
 
 ## Letters & documents
 

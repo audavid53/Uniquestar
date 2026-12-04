@@ -209,7 +209,9 @@ function SendFlow({ ctx, template, files, data, settings, onBack }) {
       class: (r) => (data.kids[r.family_id] || []).some((k) => classes.find((c) => c.id === classId)?.name === k.classes?.name),
       pick: (r) => picked.has(r.family_id),
     }[audience];
-    return rows.filter(f);
+    // families who left only hear about what they still owe (or when chosen by name)
+    const gone = (r) => data.families[r.family_id]?.status === 'left' && !['owing', 'lastterm', 'pick'].includes(audience);
+    return rows.filter((r) => f(r) && !gone(r));
   }, [data, audience, classId, picked, classes]);
 
   if (!data) return <div className="loading">Loading…</div>;
@@ -406,6 +408,7 @@ function HistoryLog({ ctx, data }) {
     });
   }, [notify, tick]);
   const [reading, setReading] = useState('');
+  const [replying, setReplying] = useState(null);
   // a picture or file from a parent that was not picked up as a payment: read it again
   const unread = (r) => r.direction === 'in' && !r.claim_id && r.wa_id && (r.status === 'failed' || /^\((message|attachment)/.test(r.body || ''));
   async function reread(r) {
@@ -427,15 +430,75 @@ function HistoryLog({ ctx, data }) {
       <div className="timeline">
         {!rows.length && <p className="note">No messages yet.</p>}
         {rows.filter((r) => !r.campaign_id).map((r) => (
-          <div key={r.id} className={`tl ${r.direction}`}>
+          <div key={r.id} className={`tl ${r.direction}${r.direction === 'in' ? ' tap' : ''}`}
+            onClick={(e) => r.direction === 'in' && !e.target.closest('button') && setReplying(r)}>
             <small>{new Date(r.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {r.direction === 'in' ? 'from' : 'to'} {data?.families[r.family_id]?.surname || `+${r.phone || ''}`}{r.status === 'failed' ? ` · ❌ ${r.error || (r.direction === 'in' ? 'not read yet' : 'not sent')}` : ''}</small>
             <div className="clip">{r.file_name ? `📎 ${r.file_name} ` : ''}{r.body}</div>
             {r.claim_id && r.direction === 'in' && <small>💰 Payment picked up</small>}
             {unread(r) && <button className="link" disabled={!!reading} onClick={() => reread(r)}>{reading === r.id ? 'Reading…' : '🔄 Read again (receipt not picked up?)'}</button>}
+            {r.direction === 'in' && <small className="reply-hint">↩︎ Tap to reply</small>}
           </div>
         ))}
       </div>
+      {replying && <ReplySheet ctx={ctx} data={data} row={replying} onClose={() => setReplying(null)} onSent={() => { setReplying(null); setTick((t) => t + 1); }} />}
     </>
+  );
+}
+
+/** Answer one parent's message: Gemini drafts from the conversation and the family's fees; the office edits and sends. */
+function ReplySheet({ ctx, data, row, onClose, onSent }) {
+  const { notify } = ctx;
+  const [hint, setHint] = useState('');
+  const [text, setText] = useState('');
+  const [familyId, setFamilyId] = useState(row.family_id || null);
+  const [busy, setBusy] = useState('');
+  const fam = familyId && data?.families?.[familyId];
+  // WhatsApp sometimes hides the sender's number: then the reply goes to the family's numbers
+  const options = row.phone ? [{ phone: row.phone, label: `+${row.phone} (sent this message)` }]
+    : fam ? [['mother_phone', 'Mother'], ['father_phone', 'Father']].filter(([k]) => fam[k]).map(([k, l]) => ({ phone: fam[k], label: `${l}: ${fam[k]}` })) : [];
+  const [to, setTo] = useState(options[0]?.phone || '');
+  useEffect(() => { if (!to && options[0]) setTo(options[0].phone); }, [options, to]);
+
+  async function draft() {
+    setBusy('draft');
+    try {
+      const r = await wa({ action: 'ai.reply', message_id: row.id, hint });
+      setText(r.text || '');
+      if (r.family_id) setFamilyId(r.family_id);
+    } catch (e) { notify(e.message); }
+    setBusy('');
+  }
+  async function send() {
+    if (!to) return notify('No WhatsApp number to reply to.');
+    if (!text.trim()) return notify('Write the reply first.');
+    setBusy('send');
+    try {
+      await wa({ action: 'send', phone: to, text: text.trim(), family_id: familyId, kind: 'reply' });
+      notify('Reply sent ✓');
+      onSent();
+    } catch (e) { notify(e.message); setBusy(''); }
+  }
+  return (
+    <Sheet title={`Reply${fam ? ` to ${fam.surname}` : ''}`} onClose={onClose}>
+      <div className="tl in" style={{ marginBottom: 12 }}>
+        <small>{new Date(row.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · from {fam?.surname || `+${row.phone || 'hidden number'}`}</small>
+        <div className="clip" style={{ maxHeight: 'none' }}>{row.file_name ? `📎 ${row.file_name} ` : ''}{row.body}</div>
+      </div>
+      <label className="field"><span>What should the reply say? (optional)</span>
+        <input value={hint} onChange={(e) => setHint(e.target.value)} placeholder="e.g. we will check and call back tomorrow" />
+      </label>
+      <button className="btn btn-soft" disabled={!!busy} onClick={draft}>{busy === 'draft' ? 'Writing…' : text ? '✨ Write it again' : '✨ Draft a reply'}</button>
+      <label className="field" style={{ marginTop: 12 }}><span>Reply</span>
+        <textarea rows={9} value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a reply, or tap Draft a reply" />
+      </label>
+      {options.length > 1 ? (
+        <label className="field"><span>Send to</span>
+          <select value={to} onChange={(e) => setTo(e.target.value)}>{options.map((o) => <option key={o.phone} value={o.phone}>{o.label}</option>)}</select>
+        </label>
+      ) : options.length === 1 ? <p className="note">Sends to {options[0].label}</p>
+        : <p className="note">WhatsApp hid this parent's number and the family is not known yet, so the reply cannot be sent from here. Reply from the school phone.</p>}
+      <button className="btn btn-primary" disabled={!!busy || !to} onClick={send}>{busy === 'send' ? 'Sending…' : 'Send on WhatsApp'}</button>
+    </Sheet>
   );
 }
 

@@ -166,3 +166,26 @@ and "| a | b |" rows for a small table. Start with the salutation (e.g. "Dear Pa
 line such as "Yours faithfully," followed by "The Proprietress". No title line, no date, no markdown headings.`;
   return (await generate([{ text: prompt }], { temperature: 0.5 })).trim();
 }
+
+/** A reply to a parent's WhatsApp message, from the conversation so far and the school's facts. */
+export async function draftReply(thread: { from: "parent" | "school"; text: string; when: string }[], facts: Record<string, unknown>, hint: string): Promise<string> {
+  const prompt = `You are the office of Unique Star International School, Port Harcourt, Nigeria, replying to a parent on WhatsApp.
+Write the next message from the school.
+
+The conversation so far (oldest first; the last parent message is the one to answer):
+${thread.map((m) => `[${m.when}] ${m.from === "parent" ? "PARENT" : "SCHOOL"}: ${m.text}`).join("\n")}
+
+Facts you may use (never invent amounts, dates, names or promises that are not here):
+${JSON.stringify(facts, null, 2)}
+${hint ? `\nThe staff member wants the reply to say: ${hint}\n` : ""}
+Rules:
+- Warm, polite, short Nigerian school English. Greet the parent by the name in the facts (e.g. "Good afternoon, Mrs. Eyen").
+- Answer what the parent asked. If a fact needed is missing, say the office will check and get back to them.
+- A complaint: thank them, apologise for the experience, say the matter will be looked into. Do not argue or admit fault for specifics you do not know.
+- Fees: only quote figures from the facts. Payments are confirmed after the accountant checks them.
+- WhatsApp formatting only (*bold*). End with:
+*From the office of the accountant*
+*Unique Star School*
+Reply with the message text only.`;
+  return (await generate([{ text: prompt }], { temperature: 0.4 })).trim();
+}

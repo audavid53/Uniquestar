@@ -121,7 +121,10 @@ export default function Finance({ ctx }) {
             {shown.map((r) => <FamilyRow key={r.family_id} r={r} data={data} onOpen={() => setOpen(r.family_id)} prevWord={prevWord} />)}
           </div>
           {shown.length > 0 && <p className="note"><button className="link" onClick={exportList}>⬇ Download this list (PDF)</button></p>}
-          <button className="btn btn-primary fab" onClick={() => setPaying(true)}>＋ Record a payment</button>
+          <div className="fab fab-row">
+            <button className="btn btn-primary" onClick={() => setPaying(true)}>＋ Record a payment</button>
+            <ReceiptUpload notify={notify} className="btn btn-gold" label="📎 Upload receipt" onDone={() => { reload(); setView('whatsapp'); }} />
+          </div>
         </>
       )}
 

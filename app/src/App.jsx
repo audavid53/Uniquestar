@@ -14,6 +14,7 @@ import ConfirmPayment from './components/ConfirmPayment.jsx';
 import Photos from './pages/Photos.jsx';
 import Subjects from './pages/Subjects.jsx';
 import Admin from './pages/Admin.jsx';
+import People from './pages/People.jsx';
 import { HEADS } from './roles.js';
 import { flush, pendingCount, startScoreSync } from './lib/scoreQueue.js';
 import { assignmentsFrom, leadTitle } from './lib/teaching.js';
@@ -36,6 +37,7 @@ const CLASS_PAGES = {
 const SCHOOL_PAGES = {
   fees: { icon: '💰', label: 'Finance', role: 'finance' },
   messages: { icon: '💬', label: 'Parent messages', role: 'finance' },
+  people: { icon: '👪', label: 'Families & staff', role: 'finance' },
   documents: { icon: '📝', label: 'Letters & documents', role: 'finance' },
   photos: { icon: '📷', label: 'Photos', role: 'digital' },
   subjects: { icon: '📚', label: 'Subject lists', role: 'head' },
@@ -175,6 +177,7 @@ function Shell({ session }) {
         {shownPage === 'photos' && <Photos ctx={ctx} />}
         {shownPage === 'subjects' && <Subjects ctx={ctx} />}
         {shownPage === 'admin' && <Admin ctx={ctx} />}
+        {shownPage === 'people' && <People ctx={ctx} />}
         {shownPage === 'myclasses' && <MyClasses ctx={ctx} />}
         {shownPage === 'profile' && <Profile ctx={ctx} />}
       </main>

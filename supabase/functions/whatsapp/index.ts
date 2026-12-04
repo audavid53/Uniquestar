@@ -11,7 +11,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, SupabaseClient } from "npm:@supabase/supabase-js@2.45.4";
 import { decodeBase64, encodeBase64 } from "jsr:@std/encoding@1/base64";
 import * as wa from "./evolution.ts";
-import { draftLetter, draftTemplate, geminiConfigured, readPayment, writeMessage } from "./gemini.ts";
+import { draftLetter, draftReply, draftTemplate, geminiConfigured, readPayment, writeMessage } from "./gemini.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -641,6 +641,52 @@ async function webhook(req: Request, url: URL) {
   return json({ ok: true });
 }
 
+// ------------------------------------------------------------------ replying to a parent
+/** A drafted reply to one incoming message, with the family's facts. The office edits and sends it. */
+async function replyFor(messageId: string, hint: string) {
+  const { data: msg } = await db.from("wa_messages").select("id, phone, family_id, direction, body, created_at").eq("id", messageId).maybeSingle();
+  if (!msg || msg.direction !== "in") throw new Problem("Choose a message from a parent.");
+  const s = await settings();
+  let familyId = msg.family_id as string | null;
+  if (!familyId && msg.phone) {
+    const key = wa.phoneKey(msg.phone);
+    const { data: fams } = await db.from("families").select("id, father_phone, mother_phone");
+    const hits = (fams ?? []).filter((f) => [f.father_phone, f.mother_phone].some((p) => p && wa.phoneKey(p) === key));
+    if (hits.length === 1) familyId = hits[0].id;
+  }
+  // the conversation: this number (or this family when WhatsApp hid the number), up to the message
+  let q = db.from("wa_messages").select("direction, body, created_at, kind").lte("created_at", msg.created_at).order("created_at", { ascending: false }).limit(14);
+  q = msg.phone ? q.eq("phone", msg.phone) : familyId ? q.eq("family_id", familyId) : q.eq("id", msg.id);
+  const { data: rows } = await q;
+  const when = (t: string) => new Date(t).toLocaleString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const thread = (rows ?? []).reverse().filter((r) => r.body).map((r) => ({
+    from: r.direction === "in" ? "parent" as const : "school" as const, text: String(r.body).slice(0, 1200), when: when(r.created_at),
+  }));
+  const facts: Record<string, unknown> = {
+    today: lagosToday(),
+    school_account: [s.bank_name, s.bank_account, s.account_name].filter(Boolean).join(", ") || null,
+    resumption_date: s.resumption_date ? longDate(s.resumption_date) : null,
+    accountant_phone: s.accountant_phone ?? null,
+  };
+  if (familyId) {
+    const { family, children, status } = await familyFacts(familyId, s.fees_term_id);
+    const to = msg.phone ? recipientOf({ source: "whatsapp", sender_phone: msg.phone }, family) : null;
+    facts.parent_name = parentName(family, to);
+    facts.children = children.map((k) => `${titleCase(k.name)} (${k.class})`);
+    if (status) {
+      const { data: term } = await db.from("terms").select("name, session").eq("id", s.fees_term_id).maybeSingle();
+      facts.fees = {
+        term: term ? `${term.name} ${term.session}` : null, total_due: naira(status.total_due), paid: naira(status.paid),
+        balance: naira(Math.max(0, Number(status.balance))), last_term_still_owed: Number(status.brought_forward) > 0 ? naira(Math.max(0, Number(status.brought_forward) - Number(status.paid))) : null,
+      };
+    }
+  } else {
+    facts.parent_name = null;
+    facts.note = "This number is not on any family in the school's records.";
+  }
+  return { text: await draftReply(thread, facts, hint), family_id: familyId, phone: msg.phone };
+}
+
 // ------------------------------------------------------------------ app actions
 async function sendFromApp(body: any, staff: Staff) {
   const to = body.phone ? String(body.phone) : null;
@@ -780,6 +826,11 @@ async function act(req: Request, body: any) {
       mustBeFinance(staff);
       const g = geminiConfigured(); if (g) throw new Problem(g, 503);
       return draftTemplate(String(body.description ?? ""), body.placeholders ?? []);
+    }
+    case "ai.reply": {
+      mustBeFinance(staff);
+      const g = geminiConfigured(); if (g) throw new Problem(g, 503);
+      return replyFor(String(body.message_id ?? ""), String(body.hint ?? "").slice(0, 500));
     }
     case "ai.letter": {
       mustBeFinance(staff);

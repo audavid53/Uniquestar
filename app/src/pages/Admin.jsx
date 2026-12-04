@@ -34,7 +34,8 @@ export default function Admin({ ctx }) {
       supabase.from('profiles').select('*').order('full_name'),
     ]);
     if (l.error || p.error) return notify((l.error || p.error).message);
-    setLinks(l.data); setPeople(p.data);
+    // staff who left stay under Families & staff, not here
+    setLinks(l.data); setPeople(p.data.filter((x) => !x.left_on));
   }, [notify]);
   useEffect(() => { load(); }, [load]);
 

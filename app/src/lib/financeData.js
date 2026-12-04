@@ -36,7 +36,7 @@ export function useFinance(termId, terms) {
       supabase.from('students').select('id, family_id, child_order, surname, first_name, other_names, classes(name, fee_band, sort_order)').eq('active', true),
       supabase.from('fee_followup_status').select('*').eq('term_id', termId).order('surname'),
       supabase.from('fee_rates').select('fee_band, total_fees, tuition').eq('term_id', termId),
-      supabase.from('families').select('id, surname, father_name, mother_name, father_phone, mother_phone, email, notes'),
+      supabase.from('families').select('id, surname, father_name, mother_name, father_phone, mother_phone, email, notes, status'),
       supabase.from('payment_claims').select('id, status').in('status', ['new', 'awaiting_approval', 'approved']),
     ]);
     const bad = [st, fs, rt, fam, cl].find((r) => r.error);

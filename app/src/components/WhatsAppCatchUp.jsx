@@ -49,7 +49,7 @@ async function shrink(file) {
 }
 
 /** A receipt the parent sent that never reached the app (a screenshot of it is fine). */
-export function ReceiptUpload({ notify, onDone, familyId = null }) {
+export function ReceiptUpload({ notify, onDone, familyId = null, className = 'btn btn-soft', label = '📎 Add a receipt (picture or PDF)' }) {
   const input = useRef(null);
   const [busy, setBusy] = useState(false);
   async function pick(e) {
@@ -70,8 +70,8 @@ export function ReceiptUpload({ notify, onDone, familyId = null }) {
   return (
     <>
       <input ref={input} type="file" accept="image/*,application/pdf" hidden onChange={pick} />
-      <button className="btn btn-soft" disabled={busy} onClick={() => input.current?.click()}>
-        {busy ? 'Reading the receipt…' : '📎 Add a receipt (picture or PDF)'}
+      <button className={className} disabled={busy} onClick={() => input.current?.click()}>
+        {busy ? 'Reading the receipt…' : label}
       </button>
     </>
   );

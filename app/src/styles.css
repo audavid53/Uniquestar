@@ -403,3 +403,9 @@ label.btn { cursor: pointer; }
 /* Payments / Messages: read missed WhatsApp messages, add a receipt by hand */
 .catchup { display: grid; gap: 8px; margin: 10px 0 14px; }
 .catchup .btn { padding: 11px 14px; font-size: 14.5px; }
+.fab-row { display: grid; grid-template-columns: 1.3fr 1fr; gap: 8px; box-shadow: none; }
+.fab-row .btn { box-shadow: 0 8px 22px rgba(74,143,231,.4); padding: 15px 10px; font-size: 15px; }
+.tl.tap { cursor: pointer; }
+.tl .reply-hint { color: var(--blue); margin: 4px 0 0; font-weight: 600; }
+.export-row { display: flex; gap: 16px; align-items: center; margin: 4px 2px 12px; font-size: 14px; }
+.export-row .muted { margin-left: auto; color: var(--muted); font-size: 13px; }
