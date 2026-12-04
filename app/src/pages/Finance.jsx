@@ -6,7 +6,7 @@ import { billFor, childrenOf, feesTermId, loadSettings, termWord, useFinance, wa
 import { blobToBase64, feesBreakdownPdf, makePdf } from '../lib/pdf.js';
 import { saveBlob } from '../lib/docx.js';
 import ConfirmPayment from '../components/ConfirmPayment.jsx';
-import SplitEditor, { splitOf } from '../components/SplitEditor.jsx';
+import SplitEditor, { splitOf, splitProblem } from '../components/SplitEditor.jsx';
 
 const VIEWS = [
   ['follow', 'Follow up'], ['lastterm', 'Owe last term'], ['below', `Below ${RESUME_PCT}%`],
@@ -218,8 +218,7 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
   async function record() {
     const amt = Number(amount);
     if (!(amt > 0)) return notify('Type the amount paid.');
-    if (split.fees < 0) return notify('The uniform, lesson and other parts add up to more than the amount paid.');
-    if (split.items.some((i) => i.purpose === 'other' && !i.description)) return notify('Say what the “other” part is for.');
+    if (splitProblem(split)) return notify(splitProblem(split));
     setBusy('Saving…');
     const group = crypto.randomUUID();
     const base = { family_id: row.family_id, term_id: row.term_id, paid_on: paidOn, method, reference: reference || null, recorded_by: session.user.id, group_id: group };
@@ -380,8 +379,7 @@ function SplitPayment({ ctx, group, onClose, onSaved }) {
   const [busy, setBusy] = useState(false);
   const split = splitOf(group.total, items);
   async function save() {
-    if (split.fees < 0) return notify('The parts add up to more than the amount received.');
-    if (split.items.some((i) => i.purpose === 'other' && !i.description)) return notify('Say what the “other” part is for.');
+    if (splitProblem(split)) return notify(splitProblem(split));
     setBusy(true);
     const { data: rows, error } = await supabase.rpc('resplit_payment', {
       p_payment: group.rows[0].id,
@@ -691,8 +689,7 @@ function Claim({ ctx, data, claim, onClose, onChanged }) {
   async function save(patch = {}) {
     const next = { ...c, ...patch };
     const split = splitOf(next.amount, items);
-    if (split.fees < 0) { notify('The uniform, lesson and other parts add up to more than the amount.'); return false; }
-    if (split.items.some((i) => i.purpose === 'other' && !i.description)) { notify('Say what the “other” part is for.'); return false; }
+    if (splitProblem(split)) { notify(splitProblem(split)); return false; }
     const { error } = await supabase.from('payment_claims').update({
       family_id: next.family_id || null, amount: Number(next.amount) || null, paid_on: next.paid_on || null, method: next.method, reference: next.reference || null,
       items: split.items.map(({ purpose, amount, description }) => ({ purpose, amount, description: description || null })),

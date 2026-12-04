@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { familyBill, neighbourTerm } from '../lib/fees.js';
 import { PURPOSES, familyVars, itemLabel, naira, paymentVars, renderTemplate } from '../lib/messages.js';
 import { wa } from '../lib/financeData.js';
-import SplitEditor, { splitOf } from './SplitEditor.jsx';
+import SplitEditor, { splitOf, splitProblem } from './SplitEditor.jsx';
 
 /**
  * The proprietress checks a payment, previews the parent's confirmation and sends it.
@@ -44,7 +44,7 @@ export default function ConfirmPayment({ token, claimId, onDone }) {
     const savedFees = Math.max(0, Number(view.claim.amount || 0) - (view.claim.items || []).reduce((a, i) => a + Number(i.amount), 0));
     const paidBefore = Number(view.status.paid) - (view.claim.recorded ? savedFees : 0);
     const bill = { fees_after_discount: view.status.fees_after_discount, brought_forward: view.status.brought_forward };
-    return { amount, items: split.items, over: split.fees < 0, fees, before: familyBill({ bill, paid: paidBefore }), after: familyBill({ bill, paid: paidBefore + fees }) };
+    return { amount, items: split.items, over: split.fees < 0, problem: splitProblem(split), fees, before: familyBill({ bill, paid: paidBefore }), after: familyBill({ bill, paid: paidBefore + fees }) };
   }, [view, form, items]);
 
   const draft = useMemo(() => {
@@ -64,8 +64,7 @@ export default function ConfirmPayment({ token, claimId, onDone }) {
   const message = edited ?? draft;
 
   async function confirm(resend = false) {
-    if (numbers.over) { setErr('The uniform, lesson and other parts add up to more than the amount paid.'); return; }
-    if (numbers.items.some((i) => i.purpose === 'other' && !i.description)) { setErr('Say what the “other” part is for.'); return; }
+    if (numbers.problem) { setErr(numbers.problem); return; }
     setBusy('Recording and sending…');
     try {
       const r = await wa({
