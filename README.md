@@ -11,6 +11,7 @@ Everything is behind the **☰ menu**; each screen has one main button.
 3. **Results & comments** (class teacher) - class ranked by average with the class average; per child: comment, behaviour, days absent, **Download PDF** of the result sheet on the school letterhead (a Word copy is still offered). **Download whole class** gives one PDF, a page per child. Any term can be chosen.
 
 A teacher can teach any number of classes, as class teacher in some and subject teacher in others (*My classes*); an admin approves each.
+The **TEACHER** on a result sheet is always the class's approved class teacher (form teacher in JSS/SS), written as in their profile; each teacher sets how their name appears under **☰ → My profile** (also phone and password).
 In **JSS and SS** the class lead is the **form teacher**: they cross-check the class list, parents and every subject's scores, write the comments and print the result sheets, and tick the subjects they teach as well (subject teachers enter their own scores).
 
 **Staff duties** (given by an admin under Admin -> Staff):

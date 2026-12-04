@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './supabase.js';
 import AuthFlow from './pages/Auth.jsx';
 import MyClasses from './pages/MyClasses.jsx';
+import Profile from './pages/Profile.jsx';
 import ClassHome from './pages/ClassHome.jsx';
 import Children from './pages/Children.jsx';
 import Scores from './pages/Scores.jsx';
@@ -116,7 +117,7 @@ function Shell({ session }) {
   const current = assignments.find((a) => a.cls.id === classId) || assignments[0];
   const classPages = current ? Object.keys(CLASS_PAGES).filter((k) => current.full || !CLASS_PAGES[k].full) : [];
   const schoolPages = state ? Object.keys(SCHOOL_PAGES).filter((k) => has(SCHOOL_PAGES[k].role)) : [];
-  const allowed = [...classPages, ...schoolPages, 'myclasses'];
+  const allowed = [...classPages, ...schoolPages, 'myclasses', 'profile'];
   const shownPage = allowed.includes(page) ? page
     : CLASS_PAGES[page] && classPages.includes('scores') ? 'scores'
     : classPages[0] || schoolPages[0] || 'myclasses';
@@ -151,7 +152,7 @@ function Shell({ session }) {
 
   const ctx = { ...baseCtx, cls: current?.cls, full: current?.full, subjectIds: current?.subjectIds };
   const isClassPage = !!CLASS_PAGES[shownPage];
-  const title = CLASS_PAGES[shownPage]?.label.replace(/^\d\. /, '') || SCHOOL_PAGES[shownPage]?.label || 'My classes';
+  const title = CLASS_PAGES[shownPage]?.label.replace(/^\d\. /, '') || SCHOOL_PAGES[shownPage]?.label || (shownPage === 'profile' ? 'My profile' : 'My classes');
   const sub = isClassPage ? `${current.cls.name} · ${term?.name || ''}` : `${term?.name || ''} ${term?.session || ''}`;
 
   return (
@@ -172,6 +173,7 @@ function Shell({ session }) {
         {shownPage === 'subjects' && <Subjects ctx={ctx} />}
         {shownPage === 'admin' && <Admin ctx={ctx} />}
         {shownPage === 'myclasses' && <MyClasses ctx={ctx} />}
+        {shownPage === 'profile' && <Profile ctx={ctx} />}
       </main>
 
       <div className={`drawer-bg ${menu ? 'open' : ''}`} onClick={() => setMenu(false)} />
@@ -203,6 +205,7 @@ function Shell({ session }) {
         )}
         <div className="drawer-sec">
           <span>Account</span>
+          <button className={`drawer-item ${shownPage === 'profile' ? 'on' : ''}`} onClick={() => go('profile')}><span className="i">👤</span>My profile</button>
           <button className={`drawer-item ${shownPage === 'myclasses' ? 'on' : ''}`} onClick={() => go('myclasses')}><span className="i">🗂️</span>My classes</button>
           <button className="drawer-item" onClick={signOut}><span className="i">🚪</span>Sign out</button>
         </div>
