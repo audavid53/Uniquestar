@@ -5,6 +5,7 @@ import { PLACEHOLDERS, familyVars, forRecipient, naira, recipients, renderTempla
 import { billFor, childrenOf, feesTermId, loadSettings, termWord, useFinance, wa } from '../lib/financeData.js';
 import { blobToBase64, feesBreakdownPdf } from '../lib/pdf.js';
 import { Sheet } from './Finance.jsx';
+import { CatchUpButton } from '../components/WhatsAppCatchUp.jsx';
 
 const CATEGORIES = { fees: 'School fees', end_of_term: 'End of term / year', general: 'General', events: 'Events' };
 const AUDIENCES = [
@@ -394,6 +395,7 @@ function HistoryLog({ ctx, data }) {
   const { notify } = ctx;
   const [rows, setRows] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     Promise.all([
       supabase.from('wa_messages').select('id, created_at, direction, phone, family_id, kind, body, file_name, status, error, campaign_id, claim_id, wa_id').order('created_at', { ascending: false }).limit(80),
@@ -402,15 +404,15 @@ function HistoryLog({ ctx, data }) {
       if (m.error) return notify(m.error.message);
       setRows(m.data); setCampaigns(c.data || []);
     });
-  }, [notify]);
+  }, [notify, tick]);
   const [reading, setReading] = useState('');
   // a picture or file from a parent that was not picked up as a payment: read it again
-  const unread = (r) => r.direction === 'in' && !r.claim_id && r.wa_id && /^\((message|attachment)/.test(r.body || '');
+  const unread = (r) => r.direction === 'in' && !r.claim_id && r.wa_id && (r.status === 'failed' || /^\((message|attachment)/.test(r.body || ''));
   async function reread(r) {
     setReading(r.id);
     try {
       const res = await wa({ action: 'message.reread', message_id: r.id });
-      setRows((all) => all.map((x) => (x.id === r.id ? { ...x, body: res.body ?? x.body, claim_id: res.claim_id } : x)));
+      setRows((all) => all.map((x) => (x.id === r.id ? { ...x, body: res.body ?? x.body, claim_id: res.claim_id, status: 'received', error: null } : x)));
       notify(res.claim_id ? 'Found a payment. It is waiting under Payments to check.' : `Read again: ${res.body || 'no payment in it'}`);
     } catch (e) { notify(e.message); }
     setReading('');
@@ -421,11 +423,12 @@ function HistoryLog({ ctx, data }) {
       {campaigns.length > 0 && <div className="section-title">Sends</div>}
       {campaigns.map((c) => <CampaignRow key={c.id} c={c} />)}
       <div className="section-title">Latest WhatsApp messages</div>
+      <div className="catchup"><CatchUpButton notify={notify} onDone={() => setTick((t) => t + 1)} /></div>
       <div className="timeline">
         {!rows.length && <p className="note">No messages yet.</p>}
         {rows.filter((r) => !r.campaign_id).map((r) => (
           <div key={r.id} className={`tl ${r.direction}`}>
-            <small>{new Date(r.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {r.direction === 'in' ? 'from' : 'to'} {data?.families[r.family_id]?.surname || `+${r.phone || ''}`}{r.status === 'failed' ? ` · ❌ ${r.error || 'not sent'}` : ''}</small>
+            <small>{new Date(r.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {r.direction === 'in' ? 'from' : 'to'} {data?.families[r.family_id]?.surname || `+${r.phone || ''}`}{r.status === 'failed' ? ` · ❌ ${r.error || (r.direction === 'in' ? 'not read yet' : 'not sent')}` : ''}</small>
             <div className="clip">{r.file_name ? `📎 ${r.file_name} ` : ''}{r.body}</div>
             {r.claim_id && r.direction === 'in' && <small>💰 Payment picked up</small>}
             {unread(r) && <button className="link" disabled={!!reading} onClick={() => reread(r)}>{reading === r.id ? 'Reading…' : '🔄 Read again (receipt not picked up?)'}</button>}

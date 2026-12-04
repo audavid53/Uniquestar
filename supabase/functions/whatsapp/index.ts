@@ -399,7 +399,7 @@ const looksLikePayment = (t: string) => /\d{3,}|\d+\s*k\b|paid|payment|pay|trans
 async function matchFamily(phone: string, reading: { payer_name: string | null; child_names: string[] }, senderName: string) {
   const key = wa.phoneKey(phone);
   const { data: fams } = await db.from("families").select("id, surname, father_phone, mother_phone, father_name, mother_name");
-  const byPhone = (fams ?? []).filter((f) => [f.father_phone, f.mother_phone].some((p) => p && wa.phoneKey(p) === key));
+  const byPhone = key.length >= 7 ? (fams ?? []).filter((f) => [f.father_phone, f.mother_phone].some((p) => p && wa.phoneKey(p) === key)) : [];
   if (byPhone.length === 1) return { id: byPhone[0].id, note: "Matched by WhatsApp number" };
   const words = [reading.payer_name, senderName, ...reading.child_names].filter(Boolean).join(" ").toUpperCase().split(/[^A-Z]+/).filter((w) => w.length > 2);
   const pool = byPhone.length > 1 ? byPhone : fams ?? [];
@@ -423,69 +423,183 @@ async function duplicateOf(familyId: string, amount: number, paidOn: string | nu
   return null;
 }
 
-async function incoming(d: any, event: any, again?: { logId: string }) {
+/** The message an edit changes. WhatsApp sends a caption edit as a new message pointing at the picture. */
+function editTarget(m: any): string | null {
+  if (!m) return null;
+  const s = m.secretEncryptedMessage;
+  if (s?.targetMessageKey?.id) return String(s.targetMessageKey.id);
+  const p = m.protocolMessage;
+  if (p?.key?.id && (p.editedMessage || p.type === 14 || p.type === "MESSAGE_EDIT")) return String(p.key.id);
+  return null;
+}
+const editOf = (d: any) => editTarget(d?.message) ?? editTarget(unwrap(d?.message ?? {}));
+
+/**
+ * logId: the message is already in the log (Read again, catching up), so its line is updated.
+ * ack: thank the parent "later" (after a pause, as for a live message), "now", or not at all.
+ */
+type Opts = { logId?: string; ack?: "later" | "now" | false };
+
+async function incoming(d: any, event: any, opts: Opts = {}): Promise<void> {
   const key = d?.key ?? {};
   const jid = String(key.remoteJid ?? "");
   if (key.fromMe || !jid || jid.endsWith("@g.us") || jid.endsWith("@broadcast") || jid.endsWith("@newsletter")) return;
   const waId = String(key.id ?? "");
-  if (waId && !again) {
+  if (waId && !opts.logId) {
     const seen = await db.from("wa_messages").select("id").eq("wa_id", waId).eq("direction", "in").limit(1);
     if (seen.data?.length) return; // webhook retry
   }
+  const target = editOf(d);
+  if (target && target !== waId) return edited(d, target, opts);
   const phone = phoneOf(d);
   const m = unwrap(d.message ?? {});
+  if (m.protocolMessage || m.reactionMessage) return; // deletes, reactions
   const text = textOf(m);
   const media = mediaOf(m);
   const senderName = d.pushName ?? "";
   const s = await settings();
   const body = text || (media ? "(attachment)" : `(message${kindOf(m) ? `: ${kindOf(m)}` : ""})`);
-  const logId = again?.logId ?? await logMessage({
+  const logId = opts.logId ?? await logMessage({
     direction: "in", phone: phone ? wa.intlPhone(phone) : null, body, wa_id: waId || null,
     status: "received", kind: "other", file_name: media?.fileName ?? null,
   });
-  if (again?.logId) await db.from("wa_messages").update({ body, file_name: media?.fileName ?? null }).eq("id", again.logId);
+  if (opts.logId) {
+    await db.from("wa_messages").update({ body, file_name: media?.fileName ?? null, wa_id: waId || null, status: "received", error: null }).eq("id", opts.logId);
+  }
   if (phone && s.proprietress_phone && wa.phoneKey(phone) === wa.phoneKey(s.proprietress_phone)) return;
   if (!media && !looksLikePayment(text)) return;
   if (geminiConfigured()) return;
 
   let file: { base64: string; mimetype: string } | null = null;
-  if (media) {
-    const inline = m.base64 ?? d.base64 ?? event?.data?.message?.base64;
-    file = inline ? { base64: String(inline).replace(/^data:[^,]+,/, ""), mimetype: media.mimetype } : await wa.mediaBase64({ key, message: d.message ?? m });
+  let reading: Awaited<ReturnType<typeof readPayment>>;
+  try {
+    if (media) {
+      const inline = m.base64 ?? d.base64 ?? event?.data?.message?.base64;
+      file = inline ? { base64: String(inline).replace(/^data:[^,]+,/, ""), mimetype: media.mimetype }
+        : await wa.mediaBase64({ key, message: d.message ?? m });
+      if (!file) throw new Error("WhatsApp did not pass on the picture");
+      if (!inline) file.mimetype = file.mimetype === "application/octet-stream" ? media.mimetype : file.mimetype;
+    }
+    reading = await readPayment(text, file, {
+      today: lagosToday(), sender: senderName,
+      bank: [s.bank_name, s.bank_account, s.account_name].filter(Boolean).join(", ") || "Unique Star International School",
+    });
+  } catch (e) {
+    // kept for "Read again" / "Check for missed messages"
+    if (logId) await db.from("wa_messages").update({ status: "failed", error: `Not read yet (${(e as Error).message}). Tap Read again.` }).eq("id", logId);
+    throw e;
   }
-  const reading = await readPayment(text, file, {
-    today: lagosToday(), sender: senderName,
-    bank: [s.bank_name, s.bank_account, s.account_name].filter(Boolean).join(", ") || "Unique Star International School",
-  });
   if (!reading.is_payment) {
     if (logId) await db.from("wa_messages").update({ body: `${text || "(attachment)"}\n— ${reading.summary}` }).eq("id", logId);
     return;
   }
-  const match = await matchFamily(phone, reading, senderName);
+  const claimId = await claimFrom(reading, { text, file, phone, senderName, waId, logId, source: "whatsapp" });
+  if (!claimId) return;
+  const ack = opts.ack ?? (opts.logId ? false : "later");
+  // no thank-you for a message read again later, or when WhatsApp hid the number
+  if (s.auto_ack && phone && ack) {
+    const { data: c } = await db.from("payment_claims").select("family_id").eq("id", claimId).single();
+    await thankForReceipt(phone, senderName, c?.family_id ?? null, claimId, ack === "now" ? 0 : Number(s.ack_delay_seconds ?? 60));
+  }
+}
+
+/** A payment read from a message or an uploaded receipt: saved for the office, and clear ones sent on to the proprietress. */
+async function claimFrom(reading: Awaited<ReturnType<typeof readPayment>>, src: {
+  text: string; file: { base64: string; mimetype: string } | null; phone: string; senderName: string; waId: string | null;
+  logId?: string; source: "whatsapp" | "office"; familyId?: string | null; createdBy?: string | null;
+}): Promise<string | null> {
+  const s = await settings();
+  const match = src.familyId ? { id: src.familyId, note: "Chosen at the office" } : await matchFamily(src.phone, reading, src.senderName);
   const ai: Record<string, unknown> = { ...reading };
   if (match.id && reading.amount) ai.duplicate = await duplicateOf(match.id, reading.amount, reading.paid_on);
 
   const { data: claim, error } = await db.from("payment_claims").insert({
-    source: "whatsapp", wa_message_id: waId || null, sender_phone: phone ? wa.intlPhone(phone) : null, sender_name: senderName || null,
-    message_text: text || null, family_id: match.id, term_id: s.fees_term_id, amount: reading.amount, paid_on: reading.paid_on ?? lagosToday(),
-    method: reading.method ?? "Transfer", reference: reading.reference, ai, match_note: match.note,
+    source: src.source, wa_message_id: src.waId || null, sender_phone: src.phone ? wa.intlPhone(src.phone) : null, sender_name: src.senderName || null,
+    message_text: src.text || null, family_id: match.id, term_id: s.fees_term_id, amount: reading.amount, paid_on: reading.paid_on ?? lagosToday(),
+    method: reading.method ?? "Transfer", reference: reading.reference, ai, match_note: match.note, created_by: src.createdBy ?? null,
   }).select("id").single();
-  if (error) { if (error.code === "23505") return; throw error; }
+  if (error) { if (error.code === "23505") return null; throw error; }
 
-  if (file) {
-    const ext = file.mimetype.includes("pdf") ? "pdf" : file.mimetype.includes("png") ? "png" : "jpg";
+  if (src.file) {
+    const ext = src.file.mimetype.includes("pdf") ? "pdf" : src.file.mimetype.includes("png") ? "png" : "jpg";
     const path = `receipts/${claim.id}.${ext}`;
-    const up = await db.storage.from("finance").upload(path, decodeBase64(file.base64), { contentType: file.mimetype, upsert: true });
+    const up = await db.storage.from("finance").upload(path, decodeBase64(src.file.base64), { contentType: src.file.mimetype, upsert: true });
     if (!up.error) await db.from("payment_claims").update({ receipt_path: path }).eq("id", claim.id);
   }
-  if (logId) await db.from("wa_messages").update({ kind: "payment_claim", claim_id: claim.id, family_id: match.id }).eq("id", logId);
+  if (src.logId) await db.from("wa_messages").update({ kind: "payment_claim", claim_id: claim.id, family_id: match.id }).eq("id", src.logId);
 
   // Clear cases go straight to the proprietress; anything unsure waits for the office to check.
   if (match.id && reading.amount && reading.confidence >= 0.7 && !ai.duplicate && reading.beneficiary_ok !== false) {
     await requestApproval(claim.id, null).catch((e) => db.from("payment_claims").update({ error: (e as Error).message }).eq("id", claim.id));
   }
-  // no thank-you for a message read again later, or when WhatsApp hid the number
-  if (s.auto_ack && phone && !again) await thankForReceipt(phone, senderName, match.id, claim.id, Number(s.ack_delay_seconds ?? 60));
+  return claim.id;
+}
+
+/**
+ * A parent edited a message (often the caption under a receipt). The edit itself cannot be read,
+ * so the message it changed is fetched and read instead, unless it was already picked up.
+ */
+async function edited(d: any, target: string, opts: Opts) {
+  const { data: logged } = await db.from("wa_messages").select("id, claim_id").eq("wa_id", target).eq("direction", "in").limit(1);
+  const orig = logged?.[0];
+  // the edit's own line in the log (from Read again), when the original has a line of its own
+  const note = async (body: string) => {
+    if (orig && opts.logId && opts.logId !== orig.id) await db.from("wa_messages").update({ body, status: "received", error: null }).eq("id", opts.logId);
+  };
+  if (orig?.claim_id) return note("(edited a message that was already picked up as a payment)");
+  const o = await wa.findMessage(target).catch(() => null);
+  if (o && !editOf(o)) {
+    await note("(edited the message above, which was read again)");
+    // without a line of its own, the original takes over the edit's line (or gets a new one)
+    return incoming(o, null, orig ? { ...opts, logId: orig.id } : opts);
+  }
+  // the original never reached the server: read the new caption if WhatsApp sent it in the clear
+  const p = d?.message?.protocolMessage ?? unwrap(d?.message ?? {})?.protocolMessage;
+  if (p?.editedMessage) return incoming({ ...d, message: p.editedMessage }, null, opts);
+  const body = "(message edited by the parent; the picture itself did not reach the school's WhatsApp server — ask them to send it again, or add it under Payments)";
+  if (opts.logId) await db.from("wa_messages").update({ body, status: "received", error: null }).eq("id", opts.logId);
+  else await logMessage({ direction: "in", phone: phoneOf(d) ? wa.intlPhone(phoneOf(d)) : null, body, wa_id: String(d?.key?.id ?? "") || null, status: "received", kind: "other" });
+}
+
+/** Messages the webhook missed (the server was down, or a picture was not read): read them now. */
+async function catchUp(hours: number) {
+  const since = Math.floor(Date.now() / 1000) - hours * 3600;
+  const all = (await wa.recentMessages(since)).filter((m) => {
+    const j = String(m?.key?.remoteJid ?? "");
+    return m?.key?.id && !m.key.fromMe && j && !/@(g\.us|broadcast|newsletter)$/.test(j);
+  });
+  const ids = [...new Set(all.map((m) => String(m.key.id)))];
+  const logged = new Map<string, any>();
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data } = await db.from("wa_messages").select("id, wa_id, claim_id, body, status").eq("direction", "in").in("wa_id", ids.slice(i, i + 150));
+    for (const r of data ?? []) logged.set(r.wa_id, r);
+  }
+  const retry = (l: any) => !l.claim_id && (l.status === "failed" || /^\((message|attachment)/.test(l.body ?? ""));
+  const seen = new Set<string>();
+  const todo = all.filter((m) => {
+    const id = String(m.key.id);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    const l = logged.get(id);
+    return !l || retry(l);
+  }).sort((a, b) => wa.sentAt(a) - wa.sentAt(b));
+
+  const started = new Date();
+  let missed = 0, again = 0, failed = 0, done = 0;
+  for (const m of todo) {
+    if (Date.now() - started.getTime() > 80_000) break; // the rest on the next tap
+    const l = logged.get(String(m.key.id));
+    try {
+      await incoming(m, null, l ? { logId: l.id, ack: false } : { ack: "now" });
+    } catch (e) {
+      failed++;
+      console.error("catch up", e);
+    }
+    done++;
+    if (l) again++; else missed++;
+  }
+  const { count } = await db.from("payment_claims").select("id", { count: "exact", head: true }).eq("source", "whatsapp").gte("created_at", started.toISOString());
+  return { checked: all.length, missed, read_again: again, failed, payments: count ?? 0, more: done < todo.length };
 }
 
 /**
@@ -599,10 +713,44 @@ async function act(req: Request, body: any) {
       if (!log?.wa_id || log.direction !== "in") throw new Problem("This message cannot be read again.");
       if (log.claim_id) throw new Problem("This message is already a payment.");
       const d = await wa.findMessage(log.wa_id);
-      if (!d) throw new Problem("WhatsApp no longer has this message. Ask the parent to send the receipt again.");
-      await incoming(d, null, { logId: log.id });
-      const { data: after } = await db.from("wa_messages").select("body, claim_id").eq("id", log.id).single();
-      return { ok: true, claim_id: after?.claim_id ?? null, body: after?.body ?? null };
+      if (!d) throw new Problem("WhatsApp no longer has this message. Ask the parent to send the receipt again, or add it under Payments.");
+      let problem: string | null = null;
+      await incoming(d, null, { logId: log.id, ack: false }).catch((e) => { problem = (e as Error).message; });
+      const { data: after } = await db.from("wa_messages").select("body, claim_id, error").eq("id", log.id).single();
+      // an edit: the payment is on the picture it changed
+      const target = editOf(d);
+      const { data: claimed } = !after?.claim_id && target
+        ? await db.from("payment_claims").select("id").eq("wa_message_id", target).limit(1) : { data: null };
+      const claimId = after?.claim_id ?? claimed?.[0]?.id ?? null;
+      if (problem && !claimId) throw new Problem(`Could not read it yet: ${problem}. Try again in a minute.`, 502);
+      return { ok: true, claim_id: claimId, body: after?.body ?? null };
+    }
+    case "messages.catchup": {
+      mustBeFinance(staff);
+      const problem = wa.configured();
+      if (problem) throw new Problem(problem, 503);
+      const g = geminiConfigured(); if (g) throw new Problem(g, 503);
+      return catchUp(Math.min(72, Math.max(1, Number(body.hours) || 24)));
+    }
+    case "receipt.upload": {
+      // a receipt the parent sent that never came through (or came another way): the office adds it
+      const me = mustBeFinance(staff);
+      const g = geminiConfigured(); if (g) throw new Problem(g, 503);
+      const mimetype = String(body.mimetype ?? "");
+      const base64 = String(body.base64 ?? "").replace(/^data:[^,]+,/, "");
+      if (!base64 || !/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(mimetype)) throw new Problem("Choose a picture or PDF of the receipt.");
+      if (base64.length > 11_000_000) throw new Problem("That file is too big (8 MB at most).");
+      const s = await settings();
+      const note = String(body.note ?? "").slice(0, 500);
+      const reading = await readPayment(note, { base64, mimetype }, {
+        today: lagosToday(), sender: "",
+        bank: [s.bank_name, s.bank_account, s.account_name].filter(Boolean).join(", ") || "Unique Star International School",
+      });
+      const claimId = await claimFrom(reading, {
+        text: note, file: { base64, mimetype }, phone: "", senderName: "", waId: null, source: "office",
+        familyId: body.family_id ? String(body.family_id) : null, createdBy: me.id,
+      });
+      return { ok: true, claim_id: claimId, is_payment: reading.is_payment, summary: reading.summary };
     }
     case "send": return sendFromApp(body, mustBeFinance(staff));
     case "status": {

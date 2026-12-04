@@ -9,17 +9,37 @@ export function geminiConfigured(): string | null {
 
 type Part = { text: string } | { inline_data: { mime_type: string; data: string } };
 
-async function generate(parts: Part[], config: Record<string, unknown>): Promise<string> {
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model()}:generateContent`, {
+/** Used when the main model is busy ("high demand"). */
+const fallbackModel = () => (Deno.env.get("GEMINI_FALLBACK_MODEL") ?? "gemini-flash-lite-latest").trim();
+const busy = (status: number, message: string) => status === 429 || status >= 500 || /high demand|overloaded|try again|unavailable/i.test(message);
+
+async function generateWith(name: string, parts: Part[], config: Record<string, unknown>) {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${name}:generateContent`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": Deno.env.get("GEMINI_API_KEY") ?? "" },
     body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: config }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Gemini: ${data?.error?.message ?? res.status}`);
+  if (!res.ok) {
+    const message = String(data?.error?.message ?? res.status);
+    return { error: `Gemini: ${message}`, retry: busy(res.status, message) };
+  }
   const text = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "";
-  if (!text) throw new Error("Gemini returned nothing");
-  return text;
+  return text ? { text } : { error: "Gemini returned nothing", retry: true };
+}
+
+/** Gemini is sometimes busy for a moment: try again twice, then a lighter model. */
+async function generate(parts: Part[], config: Record<string, unknown>): Promise<string> {
+  const tries = [{ name: model(), wait: 0 }, { name: model(), wait: 3000 }, { name: fallbackModel(), wait: 2000 }, { name: model(), wait: 8000 }];
+  let last = "Gemini returned nothing";
+  for (const t of tries) {
+    if (t.wait) await new Promise((r) => setTimeout(r, t.wait));
+    const r = await generateWith(t.name, parts, config);
+    if (r.text) return r.text;
+    last = r.error ?? last;
+    if (!r.retry) break;
+  }
+  throw new Error(last);
 }
 
 export type PaymentReading = {

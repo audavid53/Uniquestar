@@ -6,6 +6,7 @@ import { billFor, childrenOf, feesTermId, loadSettings, termWord, useFinance, wa
 import { blobToBase64, feesBreakdownPdf, makePdf } from '../lib/pdf.js';
 import { saveBlob } from '../lib/docx.js';
 import ConfirmPayment from '../components/ConfirmPayment.jsx';
+import { CatchUpButton, ReceiptUpload } from '../components/WhatsAppCatchUp.jsx';
 import SplitEditor, { splitOf, splitProblem } from '../components/SplitEditor.jsx';
 
 const VIEWS = [
@@ -649,6 +650,10 @@ function Claims({ ctx, data, onChanged }) {
   return (
     <>
       <p className="hello">Receipts and “I have paid” messages sent to the school's WhatsApp are read automatically. Clear ones go straight to the proprietress; the rest wait here for you to check.</p>
+      <div className="catchup">
+        <CatchUpButton notify={notify} onDone={() => { load(); onChanged(); }} />
+        <ReceiptUpload notify={notify} onDone={() => { load(); onChanged(); }} />
+      </div>
       <div className="card">
         {list.length === 0 && <div className="empty">Nothing waiting.</div>}
         {list.map((c) => {

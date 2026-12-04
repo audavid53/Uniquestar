@@ -108,8 +108,32 @@ export async function findWebhook(): Promise<string | null> {
 export async function findMessage(id: string): Promise<any | null> {
   const r = await call(`/chat/findMessages/${instance()}`, { where: { key: { id } } });
   if (!r.ok) throw new Error(failure(r));
-  const list = r.data?.messages?.records ?? r.data?.messages ?? r.data?.records ?? (Array.isArray(r.data) ? r.data : []);
-  return list.find((x: any) => x?.key?.id === id) ?? list[0] ?? null;
+  // only the message asked for: a server that ignored the filter returns other messages
+  return recordsOf(r.data).find((x: any) => x?.key?.id === id) ?? null;
+}
+
+const recordsOf = (data: any): any[] =>
+  data?.messages?.records ?? data?.messages ?? data?.records ?? (Array.isArray(data) ? data : []);
+/** When a message was sent, in seconds (WhatsApp sometimes gives { low, high }). */
+export const sentAt = (m: any): number => Number(m?.messageTimestamp?.low ?? m?.messageTimestamp ?? 0);
+
+/**
+ * Messages the phone received since a time (seconds), newest first, as the webhook would have
+ * sent them: for catching up on messages the webhook missed.
+ */
+export async function recentMessages(since: number, maxPages = 6): Promise<any[]> {
+  const out: any[] = [];
+  const where = { messageTimestamp: { gte: new Date(since * 1000).toISOString(), lte: new Date().toISOString() } };
+  for (let page = 1; page <= maxPages; page++) {
+    const r = await call(`/chat/findMessages/${instance()}`, { where, page, offset: 100 });
+    if (!r.ok) throw new Error(failure(r));
+    const list = recordsOf(r.data);
+    out.push(...list.filter((m) => sentAt(m) >= since));
+    const pages = Number(r.data?.messages?.pages ?? 1);
+    // older than the window (if the server ignored the date filter), or the last page
+    if (!list.length || page >= pages || list.some((m) => sentAt(m) && sentAt(m) < since)) break;
+  }
+  return out;
 }
 
 /** The picture or PDF of an incoming message, when the webhook did not include it. */

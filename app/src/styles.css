@@ -399,3 +399,7 @@ label.btn { cursor: pointer; }
 .letter.absent.on { background: var(--bad); border-color: var(--bad); color: #fff; }
 .subject-note { width: 100%; border: 1.5px solid var(--line); border-radius: 12px; padding: 8px 10px; font: inherit; font-size: 14px; background: #fafbfd; resize: vertical; }
 .subject-note:focus { border-color: var(--blue); background: #fff; outline: none; }
+
+/* Payments / Messages: read missed WhatsApp messages, add a receipt by hand */
+.catchup { display: grid; gap: 8px; margin: 10px 0 14px; }
+.catchup .btn { padding: 11px 14px; font-size: 14.5px; }
