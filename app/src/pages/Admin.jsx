@@ -12,7 +12,7 @@ export const DUTIES = {
   head_secondary: 'Head of Secondary',
 };
 const DUTY_HELP = {
-  finance: 'Finance, parent messages and letters',
+  finance: 'Finance and parent messages (reminders, WhatsApp, replies)',
   digital: "Children's photos in every class",
   head_nursery: 'Subject lists for Crèche to Transition',
   head_primary: 'Subject lists for Grade 1 to 5',
@@ -150,7 +150,7 @@ export default function Admin({ ctx }) {
               <div key={p.id} className="row" onClick={() => p.id !== session.user.id && setStaff(p)}>
                 <div className="main">
                   <div className="name">{p.full_name || '(no name)'}</div>
-                  <div className="sub">{p.role === 'admin' ? 'Administrator (everything)' : [...(p.roles || []).map((r) => DUTIES[r]), 'Teacher'].join(' · ')}</div>
+                  <div className="sub">{p.super_admin ? 'Super administrator' : p.role === 'admin' ? ['General administrator', ...(p.roles || []).filter((r) => r === 'finance').map((r) => DUTIES[r])].join(' · ') : [...(p.roles || []).map((r) => DUTIES[r]), 'Teacher'].join(' · ')}</div>
                 </div>
                 {p.id !== session.user.id && <span className="chev">›</span>}
               </div>
@@ -194,7 +194,7 @@ function StaffSheet({ person, notify, onClose, onSaved }) {
   const [admin, setAdmin] = useState(person.role === 'admin');
   const toggle = (r) => { const n = new Set(roles); n.has(r) ? n.delete(r) : n.add(r); setRoles(n); };
   async function save() {
-    if (admin !== (person.role === 'admin') && !window.confirm(admin ? `Make ${person.full_name} an administrator? They will see and change everything.` : `Remove administrator rights from ${person.full_name}?`)) return;
+    if (admin !== (person.role === 'admin') && !window.confirm(admin ? `Make ${person.full_name} a general administrator? They will see every class, photos, subject lists and letters (not finance or parent messages).` : `Remove administrator rights from ${person.full_name}?`)) return;
     const { error } = await supabase.from('profiles').update({ roles: [...roles], role: admin ? 'admin' : 'teacher' }).eq('id', person.id);
     if (error) return notify(error.message);
     notify('Saved ✓');
@@ -208,13 +208,13 @@ function StaffSheet({ person, notify, onClose, onSaved }) {
         <p className="hello">Classes and subjects are set under Teachers. Extra duties:</p>
         {Object.entries(DUTIES).map(([k, label]) => (
           <label key={k} className="check">
-            <input type="checkbox" checked={admin || roles.has(k)} disabled={admin} onChange={() => toggle(k)} />
+            <input type="checkbox" checked={(admin && k !== 'finance') || roles.has(k)} disabled={admin && k !== 'finance'} onChange={() => toggle(k)} />
             <span><b>{label}</b><br /><small style={{ color: 'var(--muted)' }}>{DUTY_HELP[k]}</small></span>
           </label>
         ))}
         <label className="check">
           <input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} />
-          <span><b>Administrator</b><br /><small style={{ color: 'var(--muted)' }}>Everything, including approving teachers</small></span>
+          <span><b>General administrator</b><br /><small style={{ color: 'var(--muted)' }}>Every class page, photos, subject lists, letters &amp; documents. Not finance or parent messages (tick Financial administrator for those)</small></span>
         </label>
         <button className="btn btn-primary" style={{ marginTop: 12 }} onClick={save}>Save</button>
       </div>

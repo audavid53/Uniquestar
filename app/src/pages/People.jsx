@@ -34,7 +34,7 @@ async function savePdf(title, head, rows, widths) {
 }
 
 export default function People({ ctx }) {
-  const { notify, isAdmin, classes } = ctx;
+  const { notify, isSuper, classes } = ctx;
   const [tab, setTab] = useState('current');
   const [q, setQ] = useState('');
   const [classId, setClassId] = useState('');
@@ -46,15 +46,15 @@ export default function People({ ctx }) {
     const [f, s, p, a] = await Promise.all([
       supabase.from('families').select('*').order('surname'),
       supabase.from('students').select('id, family_id, child_order, surname, first_name, other_names, active, class_id').order('child_order'),
-      isAdmin ? supabase.from('profiles').select('*').order('full_name') : Promise.resolve({ data: [] }),
-      isAdmin ? supabase.from('teacher_assignments').select('teacher_id, class_id, subject_id, approved').eq('approved', true) : Promise.resolve({ data: [] }),
+      isSuper ? supabase.from('profiles').select('*').order('full_name') : Promise.resolve({ data: [] }),
+      isSuper ? supabase.from('teacher_assignments').select('teacher_id, class_id, subject_id, approved').eq('approved', true) : Promise.resolve({ data: [] }),
     ]);
     const bad = [f, s, p, a].find((r) => r.error);
     if (bad) return notify(bad.error.message);
     const kids = {};
     for (const k of s.data) if (k.family_id) (kids[k.family_id] ||= []).push(k);
     setD({ families: f.data, kids, staff: p.data, links: a.data });
-  }, [isAdmin, notify]);
+  }, [isSuper, notify]);
   useEffect(() => { load(); }, [load]);
 
   const className = useCallback((id) => classes.find((c) => c.id === id)?.name || '', [classes]);
@@ -92,7 +92,7 @@ export default function People({ ctx }) {
   const staffLine = (p) => {
     if (p.left_on) return `Left ${longDay(p.left_on)}`;
     const teaches = summary(d.links.filter((l) => l.teacher_id === p.id), classes, ctx.subjects);
-    const duties = p.super_admin ? ['Super administrator'] : p.role === 'admin' ? ['Administrator'] : (p.roles || []).map((r) => DUTIES[r]);
+    const duties = p.super_admin ? ['Super administrator'] : p.role === 'admin' ? ['General administrator', ...(p.roles || []).filter((r) => r === 'finance').map((r) => DUTIES[r])] : (p.roles || []).map((r) => DUTIES[r]);
     return [...duties, teaches].filter(Boolean).join(' · ') || 'Not teaching anything yet';
   };
   function exportStaff(kind) {
@@ -104,7 +104,7 @@ export default function People({ ctx }) {
   }
 
   const tabs = [['current', `👪 Families (${counts.current})`], ['left', `Left the school (${counts.left})`],
-    ...(isAdmin ? [['staff', `🧑🏾‍🏫 Staff (${d.staff.filter((p) => !p.left_on).length})`], ['staffleft', `Staff who left (${d.staff.filter((p) => p.left_on).length})`]] : [])];
+    ...(isSuper ? [['staff', `🧑🏾‍🏫 Staff (${d.staff.filter((p) => !p.left_on).length})`], ['staffleft', `Staff who left (${d.staff.filter((p) => p.left_on).length})`]] : [])];
   const isStaff = tab === 'staff' || tab === 'staffleft';
 
   return (

@@ -785,7 +785,7 @@ function Claim({ ctx, data, claim, onClose, onChanged }) {
 
 // ------------------------------------------------------------------ settings
 function Settings({ ctx, settings, onClose, onSaved }) {
-  const { notify, terms, isAdmin } = ctx;
+  const { notify, terms, isSuper } = ctx;
   const [s, setS] = useState({ ...settings, app_url: settings.app_url || `${window.location.origin}${window.location.pathname}`.replace(/\/+$/, '') });
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState('');
@@ -812,7 +812,7 @@ function Settings({ ctx, settings, onClose, onSaved }) {
           <div>WhatsApp: {status.whatsapp ? <span className="tag bad">{status.whatsapp}</span> : <span className={`tag ${status.state === 'open' ? 'ok' : 'warn'}`}>{status.state === 'open' ? 'connected' : status.state}</span>}</div>
           <div style={{ marginTop: 6 }}>Incoming messages: <span className={`tag ${status.webhook === 'connected' ? 'ok' : 'warn'}`}>{status.webhook === 'connected' ? 'reaching the app' : status.webhook === 'elsewhere' ? 'going to another address' : 'not connected'}</span></div>
           <div style={{ marginTop: 6 }}>Gemini: {status.gemini ? <span className="tag bad">{status.gemini}</span> : <span className="tag ok">ready</span>}</div>
-          {isAdmin && !status.whatsapp && status.webhook !== 'connected' && <button className="btn btn-soft" style={{ marginTop: 10 }} disabled={!!busy} onClick={connect}>{busy || 'Send incoming messages to the app'}</button>}
+          {isSuper && !status.whatsapp && status.webhook !== 'connected' && <button className="btn btn-soft" style={{ marginTop: 10 }} disabled={!!busy} onClick={connect}>{busy || 'Send incoming messages to the app'}</button>}
         </div>
       )}
       <div className="section-title">Payment confirmations</div>

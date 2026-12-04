@@ -39,7 +39,7 @@ export default function Documents({ ctx }) {
       </div>
       {tab === 'letters' ? (
         <>
-          <p className="hello">Letters and certificates for the school: start from a template, then download the PDF for printing or send it on WhatsApp. Everything is saved, and a copy of each PDF sent is kept; only a super admin can delete.</p>
+          <p className="hello">Letters and certificates for the school: start from a template, then download the PDF for printing{ctx.has('finance') ? ' or send it on WhatsApp' : ''}. Everything is saved, and a copy of each PDF sent is kept; only a super admin can delete.{!ctx.has('finance') && ' To send a letter to parents, add it to School PDFs and the accounts office will send it.'}</p>
           <div className="card">
             {!docs.length && <div className="empty">Nothing yet. Press ＋ New document.</div>}
             {docs.map((d) => (
@@ -176,7 +176,7 @@ function Editor({ ctx, doc, onClose, onSaved }) {
       <div className="doc-actions">
         <button className="btn btn-soft" disabled={!!busy} onClick={() => save(false)}>Save</button>
         <button className="btn btn-primary" disabled={!!busy || !d.body.trim()} onClick={download}>{busy || '⬇ PDF for printing'}</button>
-        <button className="btn btn-primary" disabled={!!busy || !d.body.trim()} onClick={async () => { if (await save(true)) setSending(true); }}>Send on WhatsApp</button>
+        {ctx.has('finance') && <button className="btn btn-primary" disabled={!!busy || !d.body.trim()} onClick={async () => { if (await save(true)) setSending(true); }}>Send on WhatsApp</button>}
       </div>
       <p className="note">
         <button className="link" disabled={!!busy || !d.body.trim()} onClick={toLibrary}>Add to School PDFs (to send to many parents)</button>
@@ -271,7 +271,7 @@ function SentLog({ ctx, doc }) {
         {[...log].reverse().map((l, i) => (
           <div key={i} className="row" style={{ cursor: 'default' }}>
             <div className="main"><div className="name">{l.to || 'WhatsApp'}</div><div className="sub">{new Date(l.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} · +{String(l.phone || '').replace(/\D/g, '')}</div></div>
-            {l.path && <button className="link" onClick={() => open(l.path)}>PDF sent</button>}
+            {l.path && ctx.has('finance') && <button className="link" onClick={() => open(l.path)}>PDF sent</button>}
           </div>
         ))}
       </div>
@@ -480,7 +480,7 @@ function CertificateEditor({ ctx, doc, onClose, onSaved }) {
       <div className="doc-actions">
         <button className="btn btn-soft" disabled={!!busy} onClick={() => save(false)}>Save</button>
         <button className="btn btn-primary" disabled={!!busy} onClick={download}>{busy || '⬇ PDF for printing'}</button>
-        <button className="btn btn-primary" disabled={!!busy} onClick={send}>Send on WhatsApp</button>
+        {ctx.has('finance') && <button className="btn btn-primary" disabled={!!busy} onClick={send}>Send on WhatsApp</button>}
       </div>
       {d.id && isSuper && <p className="note"><button className="link danger" onClick={remove}>Delete</button></p>}
       <SentLog ctx={ctx} doc={d} />

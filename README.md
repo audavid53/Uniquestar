@@ -10,19 +10,19 @@ Everything is behind the **☰ menu**; each screen has one main button.
 2. **Enter scores** - pick a subject, type CA 1 (/20), CA 2 (/20), Exam (/60). Totals and grades appear instantly and save by themselves. A child who missed a CA or the exam: tap **Absent** under that box; it counts as 0 and prints as "-" on the result sheet. **Crèche and Pre-Nursery** have no numbers: tap a letter (A–F) for CA and for the exam, or Absent, and write a short comment for each child in each subject. Scores always go into the current term. Subject teachers only see their subjects. The class / form teacher sees **who has recorded their scores** (how many of the class's subject teachers have entered exam marks, subject by subject).
 3. **Results & comments** (class teacher) - class ranked by average with the class average (Pre-Nursery: each child's total grade, the average of their letters, A = 5 … F = 0, rounded); per child: comment, behaviour, days absent, **Preview result**: the result sheet opens on screen (as pictures of the pages, so it works on phones) with a **Download PDF** button (a Word copy is still offered). **Preview whole class** shows one PDF, a page per child. Any term can be chosen. The PDF follows the Word result template: its swoosh and large crest, the school's name in an Impact look-alike, Bahnschrift-style table text, the name in heavy black capitals; rows grow or shrink so each child fits one page.
 
-A teacher can teach any number of classes, as class teacher in some and subject teacher in others (*My classes*); an admin approves each.
+A teacher can teach any number of classes, as class teacher in some and subject teacher in others (*My classes*); a super admin approves each.
 The **TEACHER** on a result sheet is always the class's approved class teacher (form teacher in JSS/SS), written as in their profile; each teacher sets how their name appears under **☰ → My profile** (also phone and password).
 In **JSS and SS** the class lead is the **form teacher**: they cross-check the class list, parents and every subject's scores, write the comments and print the result sheets, and tick the subjects they teach as well (subject teachers enter their own scores).
 
-**Staff duties** (given by an admin under Admin -> Staff):
+**Staff duties** (given by a super admin under Admin -> Staff):
 
 | Duty | Sees |
 | --- | --- |
-| Financial administrator | **💰 Finance**, **💬 Parent messages** and **📝 Letters & documents** (see below) |
+| Financial administrator | **💰 Finance** and **💬 Parent messages** (reminders, the WhatsApp log, replies), plus their own classes |
 | Digital administrator | **Photos** for every class: bulk upload, Drive import, re-frame; passport crop with blue background |
 | Head of Nursery / Grade / Secondary | **Subject lists** for the classes in their section |
-| Administrator | Everything, plus approving teachers, staff duties and terms |
-| Super administrator | Everything an administrator sees. Only a super admin can change or delete a **confirmed payment**, confirm a payment inside the app, or delete a letter, certificate, sent-message record or saved copy of a sent PDF. Set only in the database (`profiles.super_admin`), never from the app. |
+| Administrator (general) | Every class page, **Photos**, **Subject lists** and **📝 Letters & documents** (download and print; the accounts office sends to parents). Not finance, not parent messages, not the Admin page |
+| Super administrator | Everything: finance, parent messages, letters, **👪 Families & staff** and the **Admin** page (approving teachers, staff duties, classes, terms). Only a super admin can change or delete a **confirmed payment**, confirm a payment inside the app, or delete a letter, certificate, sent-message record or saved copy of a sent PDF. Set only in the database (`profiles.super_admin`), never from the app. |
 
 The app can be added to a phone's home screen (web-app manifest with the school crest).
 
@@ -62,15 +62,15 @@ A growing library of message types (fees packet, fees breakdown, payment confirm
 
 ## Families & staff
 
-For finance staff and admins (*☰ → Families & staff*). Every family with both parents' names and numbers (📞 call or WhatsApp from the card) and its children by class; search by parent, child or number, or pick a class. Parents' details are edited here; a child's own details stay with the class teacher.
+For super admins only (*☰ → Families & staff*). Every family with both parents' names and numbers (📞 call or WhatsApp from the card) and its children by class; search by parent, child or number, or pick a class. Parents' details are edited here; a child's own details stay with the class teacher.
 
 * **A family that leaves**: *This family has left the school…* with the date and a reason. It moves to *Left the school*: its children leave the class lists, it is left out of messages to all families (it still gets *owing* reminders), and names, numbers and payments stay. *Back at school* brings the same children back.
-* **Staff** (admins): everyone with an account, their phone, what they teach and their duties. *This person has left the school…* takes away their classes, subjects and duties (so they no longer see any pupil) and keeps their name and number under *Staff who left*. Super admins cannot be marked.
+* **Staff**: everyone with an account, their phone, what they teach and their duties. *This person has left the school…* takes away their classes, subjects and duties (so they no longer see any pupil) and keeps their name and number under *Staff who left*. Super admins cannot be marked.
 * Every list downloads as a **PDF** or a **CSV** for Excel.
 
 ## Letters & documents
 
-**＋ New document** starts from a template; each one previews as you type, downloads as a PDF for printing, or goes on WhatsApp to a family, the proprietress or any number.
+For administrators. **＋ New document** starts from a template; each one previews as you type, downloads as a PDF for printing, or (super admins and finance staff) goes on WhatsApp to a family, the proprietress or any number.
 
 * **Letter** — free text on the letterhead (or drafted by Gemini).
 * **Transfer certificate** — pick the child: name, sex, date of birth (also written in words), parents, reg. no., class, next class and the fees position fill in; add admission date, reason for leaving, conduct and remarks. Numbered TC/<year>/<nnn> (never reused), framed, with the crest watermark of the result sheets, the passport photo, and signature lines for the class/form teacher and the proprietress plus a place for the school stamp.
@@ -101,8 +101,8 @@ scripts/make_letterhead.py               letterhead images for PDFs (letters: sc
 **Supabase project:** `uniquestar` (`yudxtsirkpmhneyfjkyi`, eu-west-2).
 
 ### Security model
-* Teachers sign up, then add the classes they teach (whole class or chosen subjects) and wait for an admin to approve each one.
-* Row-level security: class teachers manage children, parents and comments for their classes; subject teachers see the class list and write marks only for their subjects; fees are visible only to financial administrators, photos are managed by digital administrators, subject lists by heads of section. Admins see everything.
+* Teachers sign up, then add the classes they teach (whole class or chosen subjects) and wait for a super admin to approve each one.
+* Row-level security: class teachers manage children, parents and comments for their classes; subject teachers see the class list and write marks only for their subjects; fees and parent messages are visible only to financial administrators and super admins (`has_role('finance')` is false for a general admin), photos are managed by digital administrators, subject lists by heads of section. General admins see every class and the letters; classes, terms, teacher approvals, staff duties and families/staff who left are changed only by super admins (`is_super_admin()`).
 * Children's photos live in a **private** storage bucket and are served with short-lived signed URLs.
 * The repository is public, so **no pupil or parent data is committed** — it lives only in Supabase.
 

@@ -86,7 +86,7 @@ async function staffFrom(req: Request): Promise<Staff | null> {
   if (!p) return null;
   const isSuper = !!p.super_admin;
   const isAdmin = isSuper || p.role === "admin";
-  return { id: p.id, isAdmin, isSuper, isFinance: isAdmin || (p.roles ?? []).includes("finance"), name: p.full_name };
+  return { id: p.id, isAdmin, isSuper, isFinance: isSuper || (p.roles ?? []).includes("finance"), name: p.full_name };
 }
 function mustBeFinance(s: Staff | null): Staff {
   if (!s?.isFinance) throw new Problem("Only financial administrators can do this.", 403);
@@ -811,7 +811,7 @@ async function act(req: Request, body: any) {
       return out;
     }
     case "connect": {
-      if (!staff?.isAdmin) throw new Problem("Only an admin can connect the WhatsApp number.", 403);
+      if (!staff?.isSuper) throw new Problem("Only a super admin can connect the WhatsApp number.", 403);
       const problem = wa.configured();
       if (problem) throw new Problem(problem, 503);
       await wa.setWebhook(await webhookUrl());
@@ -833,7 +833,8 @@ async function act(req: Request, body: any) {
       return replyFor(String(body.message_id ?? ""), String(body.hint ?? "").slice(0, 500));
     }
     case "ai.letter": {
-      mustBeFinance(staff);
+      // letters & documents belong to administrators; finance staff draft letters too
+      if (!staff?.isAdmin && !staff?.isFinance) throw new Problem("Only administrators can do this.", 403);
       const g = geminiConfigured(); if (g) throw new Problem(g, 503);
       return { text: await draftLetter(String(body.description ?? ""), String(body.facts ?? "")) };
     }

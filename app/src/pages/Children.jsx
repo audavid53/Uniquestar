@@ -81,7 +81,7 @@ const pickFamily = (f) => Object.fromEntries(Object.keys(blankFamily).map((k) =>
 const orNull = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'string' ? v.trim() || null : v]));
 
 function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
-  const { cls, notify, session, isAdmin } = ctx;
+  const { cls, notify, session } = ctx;
   const fam = student?.family || null;
   const [s, setS] = useState({
     surname: student?.surname || '', first_name: student?.first_name || '', other_names: student?.other_names || '',
@@ -220,7 +220,7 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
         )}
 
         <button className="btn btn-primary" style={{ marginTop: 18 }} disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</button>
-        {student && isAdmin && <p className="note"><button className="link danger" onClick={remove}>Remove from class</button></p>}
+        {student && ctx.isSuper && <p className="note"><button className="link danger" onClick={remove}>Remove from class</button></p>}
       </div>
     </div>
   );

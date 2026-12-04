@@ -37,11 +37,11 @@ const CLASS_PAGES = {
 const SCHOOL_PAGES = {
   fees: { icon: '💰', label: 'Finance', role: 'finance' },
   messages: { icon: '💬', label: 'Parent messages', role: 'finance' },
-  people: { icon: '👪', label: 'Families & staff', role: 'finance' },
-  documents: { icon: '📝', label: 'Letters & documents', role: 'finance' },
+  people: { icon: '👪', label: 'Families & staff', role: 'super' },
+  documents: { icon: '📝', label: 'Letters & documents', role: 'admin' },
   photos: { icon: '📷', label: 'Photos', role: 'digital' },
   subjects: { icon: '📚', label: 'Subject lists', role: 'head' },
-  admin: { icon: '⚙️', label: 'Admin', role: 'admin' },
+  admin: { icon: '⚙️', label: 'Admin', role: 'super' },
 };
 
 export default function App() {
@@ -111,7 +111,15 @@ function Shell({ session }) {
   const isSuper = !!state?.profile?.super_admin;
   const isAdmin = isSuper || state?.profile?.role === 'admin';
   const duties = state?.profile?.roles || [];
-  const has = (r) => isAdmin || (r === 'head' ? duties.some((d) => HEADS[d]) : duties.includes(r));
+  // super admins: everything. Administrators: every class, photos, subject lists, letters & documents,
+  // but not finance or parent messages. Finance staff: finance and parent messages.
+  const has = (r) => {
+    if (isSuper) return true;
+    if (r === 'super') return false;
+    if (r === 'admin') return isAdmin;
+    if (r === 'finance') return duties.includes('finance');
+    return isAdmin || (r === 'head' ? duties.some((d) => HEADS[d]) : duties.includes(r));
+  };
 
   const assignments = useMemo(() => {
     if (!state) return [];
@@ -187,7 +195,7 @@ function Shell({ session }) {
         <div className="drawer-head">
           <img src="./logo.png" alt="" />
           <b>{state.profile?.full_name || session.user.email}</b>
-          <small>{isSuper ? 'Super administrator' : isAdmin ? 'Administrator' : 'Staff'}</small>
+          <small>{isSuper ? 'Super administrator' : isAdmin ? 'Administrator' : duties.includes('finance') ? 'Financial administrator' : 'Staff'}</small>
         </div>
         {current && (
           <div className="drawer-sec">
