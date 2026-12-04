@@ -363,8 +363,27 @@ function phoneOf(d: any): string {
   for (const j of candidates) {
     if (typeof j === "string" && j.includes("@s.whatsapp.net")) return j.split("@")[0];
   }
-  return String(d?.key?.remoteJid ?? "").split("@")[0];
+  // "…@lid" is WhatsApp's hidden id, not a phone number: the family is then found by name
+  const jid = String(d?.key?.remoteJid ?? "");
+  return jid.endsWith("@lid") ? "" : jid.split("@")[0];
 }
+/**
+ * WhatsApp wraps some messages: disappearing chats, view-once pictures, edited messages, a
+ * document with a caption, a picture in an album. The picture or text is inside.
+ */
+const WRAPPERS = ["ephemeralMessage", "viewOnceMessage", "viewOnceMessageV2", "viewOnceMessageV2Extension",
+  "documentWithCaptionMessage", "editedMessage", "associatedChildMessage", "groupMentionedMessage", "botInvokeMessage"];
+function unwrap(m: any): any {
+  for (let i = 0; i < 5 && m; i++) {
+    const w = WRAPPERS.find((k) => m[k]?.message);
+    if (!w) break;
+    m = m[w].message;
+  }
+  return m ?? {};
+}
+/** The kind of message, for the log when it is neither text nor a picture/PDF. */
+const kindOf = (m: any) => Object.keys(m ?? {}).filter((k) => k.endsWith("Message")).join(", ");
+
 function textOf(m: any): string {
   return m?.conversation ?? m?.extendedTextMessage?.text ?? m?.imageMessage?.caption ?? m?.documentMessage?.caption ??
     m?.documentWithCaptionMessage?.message?.documentMessage?.caption ?? "";
@@ -384,7 +403,8 @@ async function matchFamily(phone: string, reading: { payer_name: string | null; 
   if (byPhone.length === 1) return { id: byPhone[0].id, note: "Matched by WhatsApp number" };
   const words = [reading.payer_name, senderName, ...reading.child_names].filter(Boolean).join(" ").toUpperCase().split(/[^A-Z]+/).filter((w) => w.length > 2);
   const pool = byPhone.length > 1 ? byPhone : fams ?? [];
-  const byName = pool.filter((f) => words.includes(String(f.surname).toUpperCase().trim()));
+  // a surname kept as two words ("JATTO BARTHOLOMEW") matches on either word
+  const byName = pool.filter((f) => String(f.surname ?? "").toUpperCase().split(/[^A-Z]+/).filter((w) => w.length > 2).some((w) => words.includes(w)));
   if (byName.length === 1) return { id: byName[0].id, note: byPhone.length > 1 ? "Number shared by families; matched by surname" : "Matched by surname — please check" };
   return { id: null, note: byPhone.length > 1 ? "This number is on more than one family" : "No family has this number — choose the family" };
 }
@@ -403,33 +423,35 @@ async function duplicateOf(familyId: string, amount: number, paidOn: string | nu
   return null;
 }
 
-async function incoming(d: any, event: any) {
+async function incoming(d: any, event: any, again?: { logId: string }) {
   const key = d?.key ?? {};
   const jid = String(key.remoteJid ?? "");
   if (key.fromMe || !jid || jid.endsWith("@g.us") || jid.endsWith("@broadcast") || jid.endsWith("@newsletter")) return;
   const waId = String(key.id ?? "");
-  if (waId) {
+  if (waId && !again) {
     const seen = await db.from("wa_messages").select("id").eq("wa_id", waId).eq("direction", "in").limit(1);
     if (seen.data?.length) return; // webhook retry
   }
   const phone = phoneOf(d);
-  const m = d.message ?? {};
+  const m = unwrap(d.message ?? {});
   const text = textOf(m);
   const media = mediaOf(m);
   const senderName = d.pushName ?? "";
   const s = await settings();
-  const logId = await logMessage({
-    direction: "in", phone: wa.intlPhone(phone), body: text || (media ? "(attachment)" : "(message)"), wa_id: waId || null,
+  const body = text || (media ? "(attachment)" : `(message${kindOf(m) ? `: ${kindOf(m)}` : ""})`);
+  const logId = again?.logId ?? await logMessage({
+    direction: "in", phone: phone ? wa.intlPhone(phone) : null, body, wa_id: waId || null,
     status: "received", kind: "other", file_name: media?.fileName ?? null,
   });
-  if (s.proprietress_phone && wa.phoneKey(phone) === wa.phoneKey(s.proprietress_phone)) return;
+  if (again?.logId) await db.from("wa_messages").update({ body, file_name: media?.fileName ?? null }).eq("id", again.logId);
+  if (phone && s.proprietress_phone && wa.phoneKey(phone) === wa.phoneKey(s.proprietress_phone)) return;
   if (!media && !looksLikePayment(text)) return;
   if (geminiConfigured()) return;
 
   let file: { base64: string; mimetype: string } | null = null;
   if (media) {
     const inline = m.base64 ?? d.base64 ?? event?.data?.message?.base64;
-    file = inline ? { base64: String(inline).replace(/^data:[^,]+,/, ""), mimetype: media.mimetype } : await wa.mediaBase64({ key, message: m });
+    file = inline ? { base64: String(inline).replace(/^data:[^,]+,/, ""), mimetype: media.mimetype } : await wa.mediaBase64({ key, message: d.message ?? m });
   }
   const reading = await readPayment(text, file, {
     today: lagosToday(), sender: senderName,
@@ -444,7 +466,7 @@ async function incoming(d: any, event: any) {
   if (match.id && reading.amount) ai.duplicate = await duplicateOf(match.id, reading.amount, reading.paid_on);
 
   const { data: claim, error } = await db.from("payment_claims").insert({
-    source: "whatsapp", wa_message_id: waId || null, sender_phone: wa.intlPhone(phone), sender_name: senderName || null,
+    source: "whatsapp", wa_message_id: waId || null, sender_phone: phone ? wa.intlPhone(phone) : null, sender_name: senderName || null,
     message_text: text || null, family_id: match.id, term_id: s.fees_term_id, amount: reading.amount, paid_on: reading.paid_on ?? lagosToday(),
     method: reading.method ?? "Transfer", reference: reading.reference, ai, match_note: match.note,
   }).select("id").single();
@@ -462,7 +484,8 @@ async function incoming(d: any, event: any) {
   if (match.id && reading.amount && reading.confidence >= 0.7 && !ai.duplicate && reading.beneficiary_ok !== false) {
     await requestApproval(claim.id, null).catch((e) => db.from("payment_claims").update({ error: (e as Error).message }).eq("id", claim.id));
   }
-  if (s.auto_ack) await thankForReceipt(phone, senderName, match.id, claim.id, Number(s.ack_delay_seconds ?? 60));
+  // no thank-you for a message read again later, or when WhatsApp hid the number
+  if (s.auto_ack && phone && !again) await thankForReceipt(phone, senderName, match.id, claim.id, Number(s.ack_delay_seconds ?? 60));
 }
 
 /**
@@ -568,6 +591,18 @@ async function act(req: Request, body: any) {
       const dup = c?.family_id && c?.amount ? await duplicateOf(c.family_id, Number(c.amount), c.paid_on, c.id) : null;
       await db.from("payment_claims").update({ ai: { ...(c?.ai ?? {}), duplicate: dup } }).eq("id", body.claim_id);
       return { ok: true, duplicate: dup };
+    }
+    case "message.reread": {
+      // a message from a parent that was not read as a payment (e.g. a picture WhatsApp wrapped)
+      mustBeFinance(staff);
+      const { data: log } = await db.from("wa_messages").select("id, wa_id, direction, claim_id").eq("id", body.message_id).single();
+      if (!log?.wa_id || log.direction !== "in") throw new Problem("This message cannot be read again.");
+      if (log.claim_id) throw new Problem("This message is already a payment.");
+      const d = await wa.findMessage(log.wa_id);
+      if (!d) throw new Problem("WhatsApp no longer has this message. Ask the parent to send the receipt again.");
+      await incoming(d, null, { logId: log.id });
+      const { data: after } = await db.from("wa_messages").select("body, claim_id").eq("id", log.id).single();
+      return { ok: true, claim_id: after?.claim_id ?? null, body: after?.body ?? null };
     }
     case "send": return sendFromApp(body, mustBeFinance(staff));
     case "status": {

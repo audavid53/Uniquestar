@@ -104,6 +104,14 @@ export async function findWebhook(): Promise<string | null> {
   return r.ok ? (r.data?.url ?? r.data?.webhook?.url ?? null) : null;
 }
 
+/** One message the phone received, by its WhatsApp id (as the webhook would have sent it), or null. */
+export async function findMessage(id: string): Promise<any | null> {
+  const r = await call(`/chat/findMessages/${instance()}`, { where: { key: { id } } });
+  if (!r.ok) throw new Error(failure(r));
+  const list = r.data?.messages?.records ?? r.data?.messages ?? r.data?.records ?? (Array.isArray(r.data) ? r.data : []);
+  return list.find((x: any) => x?.key?.id === id) ?? list[0] ?? null;
+}
+
 /** The picture or PDF of an incoming message, when the webhook did not include it. */
 export async function mediaBase64(message: unknown): Promise<{ base64: string; mimetype: string } | null> {
   const r = await call(`/chat/getBase64FromMediaMessage/${instance()}`, { message, convertToMp4: false });
