@@ -4,6 +4,7 @@ import { GRADES, TRAITS, TRAIT_RATINGS, ageOn, computeClass, gradeOf, ordinal, r
 import { buildResultDocx, saveBlob } from '../lib/docx.js';
 import { blobToDataUrl, resultSheetsPdf } from '../lib/pdf.js';
 import TermPills from '../components/TermPills.jsx';
+import PdfPreview from '../components/PdfPreview.jsx';
 import { recall, remember } from '../lib/memory.js';
 import { leadTitle } from '../lib/teaching.js';
 
@@ -20,6 +21,7 @@ export default function Results({ ctx }) {
   // the child whose result was open last time in this class reopens when you come back
   const setOpen = (st) => { remember(`child:${cls.id}`, st?.id ?? null); setOpenRaw(st); };
   const [busy, setBusy] = useState('');
+  const [preview, setPreview] = useState(null); // { title, file, blob }
 
   const load = useCallback(async () => {
     const [subs, studs, lead] = await Promise.all([
@@ -80,29 +82,34 @@ export default function Results({ ctx }) {
     await Promise.all(sheets.map(async (x) => ({ ...x, photo: x.photo ? await blobToDataUrl(x.photo) : null }))),
     { grades: GRADES, traits: TRAITS, title });
 
-  async function downloadOne(st, word) {
-    setBusy('Preparing…');
+  /** Make the PDF and show it; it is downloaded from the preview. */
+  async function showPdf(title, file, make) {
+    setPreview({ title, file, blob: null });
     try {
-      const s = await sheet(st);
-      if (word) saveBlob(await buildResultDocx(s), `${baseName(st)}.docx`);
-      else saveBlob(await pdfOf([s], baseName(st)), `${baseName(st)}.pdf`);
-    } catch (e) { notify(e.message); }
+      const blob = await make();
+      setPreview((v) => (v && v.file === file ? { ...v, blob } : v));
+    } catch (e) { notify(e.message); setPreview(null); }
+    setBusy('');
+  }
+  async function downloadOne(st, word) {
+    if (!word) return showPdf(fullName(st).toUpperCase(), `${baseName(st)}.pdf`, async () => pdfOf([await sheet(st)], baseName(st)));
+    setBusy('Preparing…');
+    try { saveBlob(await buildResultDocx(await sheet(st)), `${baseName(st)}.docx`); } catch (e) { notify(e.message); }
     setBusy('');
   }
   async function downloadAll() {
     const ready = data.students.filter((s) => calc.perStudent[s.id].subjectsTaken);
     if (!ready.length) return notify('No marks have been entered yet.');
-    try {
+    const name = `${cls.name} results ${term.name} ${term.session}`.replace(/\//g, '-');
+    return showPdf(`${cls.name} — ${ready.length} result sheet${ready.length === 1 ? '' : 's'}`, `${name}.pdf`, async () => {
       const sheets = [];
       for (const [i, st] of ready.entries()) {
         setBusy(`Preparing ${i + 1} of ${ready.length}…`);
         sheets.push(await sheet(st));
       }
       setBusy('Making the PDF…');
-      const name = `${cls.name} results ${term.name} ${term.session}`.replace(/\//g, '-');
-      saveBlob(await pdfOf(sheets, name), `${name}.pdf`);
-    } catch (e) { notify(e.message); }
-    setBusy('');
+      return pdfOf(sheets, name);
+    });
   }
 
   if (!data) return <div className="loading">Loading…</div>;
@@ -136,7 +143,11 @@ export default function Results({ ctx }) {
       <p className="hello">Tap a child to write their comment and behaviour.</p>
       <TeacherLine ctx={ctx} name={data.teacherName} />
       {busy && <p className="note">{busy}</p>}
-      <button className="btn btn-primary fab" disabled={!!busy} onClick={downloadAll}>⬇ Download whole class (PDF)</button>
+      <button className="btn btn-primary fab" disabled={!!busy} onClick={downloadAll}>👁 Preview whole class (PDF)</button>
+      {preview && (
+        <PdfPreview title={preview.title} blob={preview.blob} busy={busy} onClose={() => setPreview(null)}
+          actions={<button className="btn btn-primary" onClick={() => saveBlob(preview.blob, preview.file)}>⬇ Download PDF</button>} />
+      )}
 
       {open && <ChildResult ctx={ctx} st={open} data={data} calc={calc} term={term} busy={busy}
         onDownload={(word) => downloadOne(open, word)} onClose={() => setOpen(null)}
@@ -218,7 +229,7 @@ function ChildResult({ ctx, st, data, calc, term, busy, onDownload, onClose, onS
           )}
         </div>
         <div className="two" style={{ marginTop: 6 }}>
-          <button className="btn btn-soft" disabled={!p.subjectsTaken || !!busy} onClick={() => onDownload(false)}>{busy || '⬇ Download PDF'}</button>
+          <button className="btn btn-soft" disabled={!p.subjectsTaken || !!busy} onClick={() => onDownload(false)}>{busy || '👁 Preview result'}</button>
           <button className="btn btn-primary" onClick={done}>Done ✓</button>
         </div>
         {p.subjectsTaken > 0 && <p className="note"><button className="link" disabled={!!busy} onClick={() => onDownload(true)}>Word copy (.docx)</button></p>}

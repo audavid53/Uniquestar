@@ -6,6 +6,7 @@ import { billFor, childrenOf, feesTermId, loadSettings, termWord, useFinance, wa
 import { blobToBase64, feesBreakdownPdf, makePdf } from '../lib/pdf.js';
 import { saveBlob } from '../lib/docx.js';
 import ConfirmPayment from '../components/ConfirmPayment.jsx';
+import SplitEditor, { splitOf } from '../components/SplitEditor.jsx';
 
 const VIEWS = [
   ['follow', 'Follow up'], ['lastterm', 'Owe last term'], ['below', `Below ${RESUME_PCT}%`],
@@ -187,6 +188,7 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
   const [payments, setPayments] = useState([]);
   const [items, setItems] = useState([]); // parts of the amount that are not school fees
   const [editing, setEditing] = useState(null);
+  const [splitting, setSplitting] = useState(null);
   const [history, setHistory] = useState([]);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('Transfer');
@@ -252,9 +254,20 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
   }
   async function undo(p) {
     if (!window.confirm(`Delete the ${PURPOSES[p.purpose]?.toLowerCase() || ''} payment of ${naira(p.amount)} on ${new Date(p.paid_on).toLocaleDateString('en-GB')}?`)) return;
+    // confirmation requests waiting on this payment
+    const waiting = (await supabase.from('payment_claims').select('id').in('status', ['new', 'awaiting_approval']).eq('family_id', p.family_id)
+      .or(p.group_id ? `payment_id.eq.${p.id},group_id.eq.${p.group_id}` : `payment_id.eq.${p.id}`)).data || [];
     const { data: gone, error } = await supabase.from('payments').delete().eq('id', p.id).select('id');
     if (error) return notify(error.message);
     if (!gone?.length) return notify('This payment is confirmed. Only a super admin can delete it.');
+    if (waiting.length) {
+      // point them at what is left of the payment, or close them
+      const left = p.group_id ? (await supabase.from('payments').select('id').eq('group_id', p.group_id).limit(1)).data || [] : [];
+      await supabase.from('payment_claims').update(left.length ? { payment_id: left[0].id } : { status: 'rejected', note: 'Payment deleted at the office' })
+        .in('id', waiting.map((c) => c.id));
+    }
+    if (justPaid?.rows.some((r) => r.id === p.id)) setJustPaid(null);
+    loadMore();
     onChanged();
   }
   const groups = groupPayments(payments);
@@ -309,6 +322,7 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
                 <div className="pay-head">
                   <span>{new Date(g.rows[0].paid_on).toLocaleDateString('en-GB')} · {g.rows[0].method || ''}{g.rows[0].source === 'whatsapp' ? ' · 📥' : ''}{g.rows[0].reference ? <small className="muted"> · {g.rows[0].reference}</small> : null}</span>
                   <b>{naira(g.total)}</b>
+                  {(!g.confirmed || isSuper) && <button className="link" onClick={() => setSplitting(g)} title="Split into school fees, uniform, lesson fee…">✂ Split</button>}
                   {g.confirmed ? <span className="tag ok" title="Confirmed by the proprietress">🔒 Confirmed</span>
                     : <button className="link" title="Send confirmation" onClick={() => confirmation(g, false)} aria-label="Send confirmation">✉ Confirm</button>}
                 </div>
@@ -341,20 +355,13 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
           <ConfirmPayment claimId={confirming} onDone={() => { loadMore(); onChanged(); }} />
         </Sheet>
       )}
+      {splitting && <SplitPayment ctx={ctx} group={splitting} onClose={() => setSplitting(null)} onSaved={(rows) => { setSplitting(null); if (justPaid?.key === splitting.key) setJustPaid(groupOf(rows)); loadMore(); onChanged(); }} />}
       {editing && <EditPayment ctx={ctx} payment={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); loadMore(); onChanged(); }} />}
     </Sheet>
   );
 }
 
 // ------------------------------------------------------------------ split payments
-const EXTRA = ['uniform', 'lesson', 'books', 'other'];
-
-/** The school fees part is whatever is left after the other parts. */
-export function splitOf(total, items) {
-  const clean = items.map((i) => ({ ...i, amount: Number(i.amount) || 0, description: (i.description || '').trim() })).filter((i) => i.amount > 0);
-  return { items: clean, fees: (Number(total) || 0) - clean.reduce((a, i) => a + i.amount, 0) };
-}
-
 /** Rows of one amount the parent paid (same group_id), with their total. */
 function groupOf(rows) {
   return { key: rows[0]?.group_id || rows[0]?.id, rows, total: rows.reduce((a, p) => a + Number(p.amount), 0), confirmed: rows.some((p) => p.confirmed) };
@@ -365,30 +372,33 @@ function groupPayments(payments) {
   return [...by.values()].map(groupOf);
 }
 
-/** "Part of it is for…": uniform, lesson fee, books or anything else; the rest is school fees. */
-export function SplitEditor({ total, items, onChange, disabled }) {
-  const { fees } = splitOf(total, items);
-  const set = (i, k, v) => onChange(items.map((it, j) => (j === i ? { ...it, [k]: v } : it)));
+/** Split a payment already saved: the parts are replaced in one step by the database. */
+function SplitPayment({ ctx, group, onClose, onSaved }) {
+  const { notify } = ctx;
+  const [items, setItems] = useState(group.rows.filter((p) => p.purpose !== 'school_fees')
+    .map((p) => ({ purpose: p.purpose, amount: String(Math.round(p.amount)), description: p.description || '' })));
+  const [busy, setBusy] = useState(false);
+  const split = splitOf(group.total, items);
+  async function save() {
+    if (split.fees < 0) return notify('The parts add up to more than the amount received.');
+    if (split.items.some((i) => i.purpose === 'other' && !i.description)) return notify('Say what the “other” part is for.');
+    setBusy(true);
+    const { data: rows, error } = await supabase.rpc('resplit_payment', {
+      p_payment: group.rows[0].id,
+      p_items: split.items.map(({ purpose, amount, description }) => ({ purpose, amount, description: description || null })),
+    });
+    setBusy(false);
+    if (error) return notify(error.message);
+    notify(`Saved: school fees ${naira(split.fees)}${split.items.length ? `, ${split.items.map((i) => `${itemLabel(i).toLowerCase()} ${naira(i.amount)}`).join(', ')}` : ''}.`);
+    onSaved(rows || []);
+  }
   return (
-    <div className="split">
-      <div className="split-head">Part of it for something else? <span className="muted">The rest counts as school fees.</span></div>
-      <div className="chips">
-        {EXTRA.map((p) => <button key={p} type="button" className="chip" disabled={disabled} onClick={() => onChange([...items, { purpose: p, amount: '', description: '' }])}>＋ {PURPOSES[p]}</button>)}
-      </div>
-      {items.map((it, i) => (
-        <div key={i} className="split-row">
-          <b>{PURPOSES[it.purpose]}</b>
-          <input disabled={disabled} placeholder={it.purpose === 'other' ? 'What for? e.g. excursion' : 'Note (optional)'} value={it.description || ''} onChange={(e) => set(i, 'description', e.target.value)} aria-label={`${PURPOSES[it.purpose]} note`} />
-          <input disabled={disabled} inputMode="numeric" placeholder="₦" value={it.amount ? Number(it.amount).toLocaleString('en-NG') : ''} onChange={(e) => set(i, 'amount', e.target.value.replace(/[^\d]/g, ''))} aria-label={`${PURPOSES[it.purpose]} amount`} />
-          {!disabled && <button type="button" className="link danger" onClick={() => onChange(items.filter((_, j) => j !== i))} aria-label="Remove">✕</button>}
-        </div>
-      ))}
-      {items.length > 0 && Number(total) > 0 && (
-        <p className={`note ${fees < 0 ? 'bad-text' : ''}`} style={{ textAlign: 'left', margin: '4px 0 0' }}>
-          {fees < 0 ? `The parts add up to ${naira(-fees)} more than the amount received.` : <>School fees: <b>{naira(fees)}</b></>}
-        </p>
-      )}
-    </div>
+    <Sheet title={`Split ${naira(group.total)}`} onClose={onClose}>
+      <p className="hello" style={{ margin: '0 0 8px' }}>Paid {new Date(group.rows[0].paid_on).toLocaleDateString('en-GB')}{group.rows[0].method ? ` · ${group.rows[0].method}` : ''}. Add the parts that were not school fees.</p>
+      <SplitEditor total={group.total} items={items} onChange={setItems} />
+      {group.confirmed && <p className="note">This payment is confirmed; the parent already has a confirmation for {naira(group.total)}.</p>}
+      <button className="btn btn-primary" style={{ marginTop: 12 }} disabled={busy || split.fees < 0} onClick={save}>{busy ? 'Saving…' : 'Save the split'}</button>
+    </Sheet>
   );
 }
 

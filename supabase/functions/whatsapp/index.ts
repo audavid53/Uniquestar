@@ -246,18 +246,22 @@ async function approve(body: any, staff: Staff | null) {
   if (!["new", "awaiting_approval"].includes(claim.status)) throw new Problem("This payment was marked as not received.");
   const message = String(body.message ?? "").trim();
   if (!message) throw new Problem("The confirmation message is empty.");
-  const amount = Number(body.amount ?? claim.amount);
+  // a payment already recorded keeps its amount; the split can still be changed here
+  const amount = claim.payment_id ? Number(claim.amount) : Number(body.amount ?? claim.amount);
   if (!(amount > 0)) throw new Problem("The amount is missing.");
-  // the split is set by the office; a payment already recorded keeps the rows it has
-  const items = claim.payment_id ? cleanItems(claim.items) : cleanItems(body.items ?? claim.items);
+  const items = cleanItems(body.items ?? claim.items);
+  if (items.some((i) => i.purpose === "other" && !i.description)) throw new Problem('Say what the "other" part is for.');
   const feePart = Math.round((amount - itemsTotal(items)) * 100) / 100;
   if (feePart < 0) throw new Problem("The uniform, lesson and other parts add up to more than the amount paid.");
+  const savedItems = cleanItems(claim.items);
+  const savedFeePart = Number(claim.amount) - itemsTotal(savedItems);
+  const resplit = !!claim.payment_id && JSON.stringify(items) !== JSON.stringify(savedItems);
   const termId = claim.term_id ?? (await settings()).fees_term_id;
 
   // Check the figures the proprietress saw are still right before anything is recorded.
   const { status } = await familyFacts(claim.family_id, termId);
   if (!status) throw new Problem("This family has no bill for the term.");
-  const expected = claim.payment_id ? Number(status.balance) : Number(status.balance) - feePart;
+  const expected = claim.payment_id ? Number(status.balance) + savedFeePart - feePart : Number(status.balance) - feePart;
   if (body.expected_balance !== undefined && Math.abs(expected - Number(body.expected_balance)) > 0.5) {
     return { ok: false, changed: true, error: `The tracker changed while you were looking (balance after payment is now ${naira(expected)}). Please check the message again.` };
   }
@@ -289,9 +293,17 @@ async function approve(body: any, staff: Staff | null) {
     const first = pay.data.find((r: any) => r.purpose === "school_fees") ?? pay.data[0];
     await db.from("payment_claims").update({ payment_id: first.id, group_id: group }).eq("id", c.id);
   } else {
+    if (resplit) {
+      const r = await db.rpc("resplit_payment", { p_payment: c.payment_id, p_items: items });
+      if (r.error) {
+        await db.from("payment_claims").update({ status: claim.status, items: claim.items, error: r.error.message }).eq("id", c.id);
+        throw new Problem(r.error.message);
+      }
+    }
     // recorded at the office: those rows are now confirmed and only a super admin can change them
-    await db.from("payments").update({ confirmed: true }).eq("id", c.payment_id);
-    if (c.group_id) await db.from("payments").update({ confirmed: true }).eq("group_id", c.group_id).eq("family_id", c.family_id);
+    const { data: now } = await db.from("payment_claims").select("payment_id, group_id").eq("id", c.id).single();
+    if (now?.payment_id) await db.from("payments").update({ confirmed: true }).eq("id", now.payment_id);
+    if (now?.group_id) await db.from("payments").update({ confirmed: true }).eq("group_id", now.group_id).eq("family_id", c.family_id);
   }
   return deliverConfirmation(c.id, message, staff, both);
 }

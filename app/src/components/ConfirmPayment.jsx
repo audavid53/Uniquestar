@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { familyBill, neighbourTerm } from '../lib/fees.js';
 import { PURPOSES, familyVars, itemLabel, naira, paymentVars, renderTemplate } from '../lib/messages.js';
 import { wa } from '../lib/financeData.js';
+import SplitEditor, { splitOf } from './SplitEditor.jsx';
 
 /**
  * The proprietress checks a payment, previews the parent's confirmation and sends it.
@@ -15,11 +16,13 @@ export default function ConfirmPayment({ token, claimId, onDone }) {
   const [result, setResult] = useState(null);
   const [form, setForm] = useState(null);
   const [edited, setEdited] = useState(null); // message text once she changes it by hand
+  const [items, setItems] = useState([]); // parts that are not school fees
 
   async function load() {
     try {
       const v = await wa({ action: 'claim.get', ...who });
       setView(v);
+      setItems((v.claim.items || []).map((i) => ({ ...i, amount: String(Math.round(Number(i.amount))), description: i.description || '' })));
       setForm({
         amount: String(Math.round(Number(v.claim.amount || 0))), method: v.claim.method || 'Transfer',
         paid_on: v.claim.paid_on || new Date().toISOString().slice(0, 10), reference: v.claim.reference || '',
@@ -35,12 +38,14 @@ export default function ConfirmPayment({ token, claimId, onDone }) {
     if (!view?.status || !form) return null;
     const amount = Number(form.amount) || 0;
     // only the school fees part moves the fees balance; uniform, lesson and books are listed in the message
-    const items = view.claim.items || [];
-    const fees = Math.max(0, amount - items.reduce((a, i) => a + Number(i.amount), 0));
-    const paidBefore = Number(view.status.paid) - (view.claim.recorded ? fees : 0);
+    const split = splitOf(amount, items);
+    const fees = Math.max(0, split.fees);
+    // a payment already recorded is in the tracker with the split it was saved with
+    const savedFees = Math.max(0, Number(view.claim.amount || 0) - (view.claim.items || []).reduce((a, i) => a + Number(i.amount), 0));
+    const paidBefore = Number(view.status.paid) - (view.claim.recorded ? savedFees : 0);
     const bill = { fees_after_discount: view.status.fees_after_discount, brought_forward: view.status.brought_forward };
-    return { amount, items, fees, before: familyBill({ bill, paid: paidBefore }), after: familyBill({ bill, paid: paidBefore + fees }) };
-  }, [view, form]);
+    return { amount, items: split.items, over: split.fees < 0, fees, before: familyBill({ bill, paid: paidBefore }), after: familyBill({ bill, paid: paidBefore + fees }) };
+  }, [view, form, items]);
 
   const draft = useMemo(() => {
     if (!numbers) return '';
@@ -59,12 +64,14 @@ export default function ConfirmPayment({ token, claimId, onDone }) {
   const message = edited ?? draft;
 
   async function confirm(resend = false) {
+    if (numbers.over) { setErr('The uniform, lesson and other parts add up to more than the amount paid.'); return; }
+    if (numbers.items.some((i) => i.purpose === 'other' && !i.description)) { setErr('Say what the “other” part is for.'); return; }
     setBusy('Recording and sending…');
     try {
       const r = await wa({
         action: 'claim.approve', ...who, resend, message, amount: numbers.amount, method: form.method, paid_on: form.paid_on,
         reference: form.reference, payoff_date: form.payoff_date || null, carry_forward: form.carry_forward,
-        expected_balance: numbers.after.balance, items: numbers.items, both: form.both,
+        expected_balance: numbers.after.balance, items: numbers.items.map(({ purpose, amount, description }) => ({ purpose, amount, description: description || null })), both: form.both,
       });
       if (r.changed) { setErr(r.error); await load(); setEdited(null); } else setResult(r);
       if (!r.changed) onDone?.(r);
@@ -114,12 +121,6 @@ export default function ConfirmPayment({ token, claimId, onDone }) {
         <div><b>{naira(numbers?.amount)}</b><span>{c.source === 'whatsapp' ? 'sent on WhatsApp' : 'recorded at the office'}</span></div>
         <div><b>{naira(Math.max(0, numbers?.after.balance ?? 0))}</b><span>balance after this</span></div>
       </div>
-      {numbers?.items.length > 0 && (
-        <table className="mini-table"><tbody>
-          {numbers.fees > 0 && <tr><td>School fees</td><td style={{ width: 'auto' }}><b>{naira(numbers.fees)}</b></td></tr>}
-          {numbers.items.map((i) => <tr key={`${i.purpose}${i.description}`}><td>{PURPOSES[i.purpose]}{i.description ? ` · ${i.description}` : ''}</td><td style={{ width: 'auto' }}><b>{naira(i.amount)}</b></td></tr>)}
-        </tbody></table>
-      )}
       {numbers?.items.length > 0 && <p className="note" style={{ textAlign: 'left' }}>Only the school fees part ({naira(numbers.fees)}) counts towards the fees balance; {numbers.items.map(itemLabel).join(', ')} are recorded separately.</p>}
       {numbers?.before.outstandingLeft > 0 && (
         <p className="hello">Last term outstanding: <b>{naira(numbers.before.outstandingLeft)}</b>{numbers.after.outstandingLeft === 0 ? ' — cleared by this payment ✓' : ` — ${naira(numbers.after.outstandingLeft)} still unpaid`}</p>
@@ -145,6 +146,8 @@ export default function ConfirmPayment({ token, claimId, onDone }) {
       <div className="choice" style={{ marginBottom: 16 }}>
         {['Transfer', 'Cash', 'POS'].map((m) => <button key={m} className={form.method === m ? 'on' : ''} disabled={c.recorded} onClick={() => setForm({ ...form, method: m })}>{m}</button>)}
       </div>
+      <SplitEditor total={form.amount} items={items} onChange={(v) => { setItems(v); setEdited(null); }} />
+      {numbers?.items.length > 0 && numbers.fees > 0 && <p className="note" style={{ textAlign: 'left', marginTop: 4 }}>The confirmation names each part.</p>}
       {numbers?.after.balance > 0 && (
         <>
           <label className="field"><span>Parent should clear the balance by</span><input type="date" value={form.payoff_date} onChange={set('payoff_date')} /></label>
@@ -163,7 +166,7 @@ export default function ConfirmPayment({ token, claimId, onDone }) {
       )}
       {view.recipients?.length > 1 && <label className="check"><input type="checkbox" checked={form.both} onChange={set('both')} /> Send to both parents, one after the other</label>}
 
-      <button className="btn btn-primary" style={{ marginTop: 14 }} disabled={!!busy || !(numbers?.amount > 0)} onClick={() => confirm(false)}>
+      <button className="btn btn-primary" style={{ marginTop: 14 }} disabled={!!busy || !(numbers?.amount > 0) || numbers?.over} onClick={() => confirm(false)}>
         {busy || '✓ Confirm payment and send'}
       </button>
       <button className="btn btn-soft" style={{ marginTop: 10 }} disabled={!!busy} onClick={reject}>✗ This money has not come in</button>

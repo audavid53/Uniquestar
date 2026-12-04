@@ -8,7 +8,7 @@ Everything is behind the **☰ menu**; each screen has one main button.
 
 1. **Check children** (class teacher) - names, boy/girl, age, reg. no, parents' WhatsApp numbers.
 2. **Enter scores** - pick a subject, type CA 1 (/20), CA 2 (/20), Exam (/60). Totals and grades appear instantly and save by themselves. Scores always go into the current term. Subject teachers only see their subjects. The class / form teacher sees **who has recorded their scores** (how many of the class's subject teachers have entered exam marks, subject by subject).
-3. **Results & comments** (class teacher) - class ranked by average with the class average; per child: comment, behaviour, days absent, **Download PDF** of the result sheet on the school letterhead (a Word copy is still offered). **Download whole class** gives one PDF, a page per child. Any term can be chosen.
+3. **Results & comments** (class teacher) - class ranked by average with the class average; per child: comment, behaviour, days absent, **Preview result**: the result sheet opens on screen (as pictures of the pages, so it works on phones) with a **Download PDF** button (a Word copy is still offered). **Preview whole class** shows one PDF, a page per child. Any term can be chosen. The PDF follows the Word result template: its swoosh and large crest, the school's name in an Impact look-alike, Bahnschrift-style table text, the name in heavy black capitals; rows grow or shrink so each child fits one page.
 
 A teacher can teach any number of classes, as class teacher in some and subject teacher in others (*My classes*); an admin approves each.
 The **TEACHER** on a result sheet is always the class's approved class teacher (form teacher in JSS/SS), written as in their profile; each teacher sets how their name appears under **☰ → My profile** (also phone and password).
@@ -33,7 +33,7 @@ Laid out like the *Fees Ledger* sheet: per family, the term's fees after discoun
 * The top cards show what has been collected, what is left, and how much of **last term's outstanding** is still unpaid.
 * Filters: **Follow up** (who to chase first: owing last term, below 60% of fees, longest since a reminder), **Owe last term**, **Below 60%**, **Owing**, **Paid**, **WhatsApp payments**. Any list downloads as a PDF.
 * **＋ Record a payment** → pick the family → type the amount, choose **Cash / Transfer / POS**, save. The new balance shows before saving. Payments clear last term's outstanding first.
-* **Split a payment**: one amount can be divided into school fees and other bills: **Uniform**, **Lesson fee**, **Books** or **Other** (with a description). E.g. ₦88,000 = ₦66,000 school fees + ₦22,000 uniform. The parts are saved as linked rows; only the school-fees part counts towards the fees balance, and the confirmation message names each part.
+* **Split a payment**: one amount can be divided into school fees and other bills: **Uniform**, **Lesson fee**, **Books** or **Other** (with a description). E.g. ₦88,000 = ₦66,000 school fees + ₦22,000 uniform. Split it while recording, later with **✂ Split** on a saved payment, or on the confirmation screen before it is sent. The parts are saved as linked rows (`resplit_payment` replaces them in one step); only the school-fees part counts towards the fees balance, and the confirmation message names each part.
 * Once the proprietress confirms a payment it shows 🔒 *Confirmed* and only a super admin can edit or delete it.
 * **Bill & contacts** fills in the **number of children** from the class lists, with each child's tuition and the schedule discount (3 children ₦10,000; 4 children half the 4th child's tuition; 5 or more the 5th child's tuition).
 * The **fees breakdown PDF** follows the school's Word fee schedule: serif title, shaded table with borders, summary with the balance due, notes and account details (fonts Carlito and Caladea in `app/public/fonts`, metric-compatible with Calibri and Cambria, SIL OFL).
@@ -83,7 +83,7 @@ supabase/functions/import-drive-photo/   fetches a Drive photo, crops to passpor
 supabase/functions/whatsapp/             Evolution API webhook + sending, Gemini, payment confirmation links
 scripts/prepare_templates.py             turns the school's .docx into fill-in templates
 scripts/build_seed.py                    fees-ledger snapshot -> seed SQL (data kept out of git)
-scripts/make_letterhead.py               letterhead images for PDFs from the school's letterhead .docx
+scripts/make_letterhead.py               letterhead images for PDFs (letters: scripts/letterhead-band.png; result sheets: the Word result template's own swoosh and crest)
 ```
 
 **Supabase project:** `uniquestar` (`yudxtsirkpmhneyfjkyi`, eu-west-2).

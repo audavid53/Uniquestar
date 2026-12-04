@@ -47,27 +47,37 @@ export async function blobToBase64(blob) {
  * @param frame     extra background drawing (pdfmake canvas items)
  */
 // Fonts of the school's Word documents (open-licence look-alikes, in public/fonts), loaded only when asked for
+const one = (f) => ({ normal: f, bold: f, italics: f, bolditalics: f });
 const WORD_FONTS = {
   Carlito: { normal: 'Carlito-Regular.ttf', bold: 'Carlito-Bold.ttf', italics: 'Carlito-Italic.ttf', bolditalics: 'Carlito-Bold.ttf' },
-  Serif: { normal: 'Caladea-Bold.ttf', bold: 'Caladea-Bold.ttf', italics: 'Caladea-Bold.ttf', bolditalics: 'Caladea-Bold.ttf' },
+  Serif: one('Caladea-Bold.ttf'),
+  // the result sheet: Bahnschrift SemiBold SemiCondensed, Arial Black, Impact, ITC Avant Garde
+  Bahn: { normal: 'BarlowSemiCondensed-SemiBold.ttf', bold: 'BarlowSemiCondensed-Bold.ttf', italics: 'BarlowSemiCondensed-SemiBoldItalic.ttf', bolditalics: 'BarlowSemiCondensed-SemiBoldItalic.ttf' },
+  Black: one('ArchivoBlack-Regular.ttf'),
+  Impact: one('Anton-Regular.ttf'),
+  Gothic: one('Poppins-SemiBold.ttf'),
 };
-let wordFonts;
-function loadWordFonts(pm) {
-  wordFonts ||= Promise.all([...new Set(Object.values(WORD_FONTS).flatMap(Object.values))].map(async (f) => {
-    const r = await fetch(`${import.meta.env.BASE_URL}fonts/${f}`);
-    if (!r.ok) throw new Error(`fonts/${f} is missing`);
-    pm.vfs[f] = await blobToBase64(await r.blob());
+const fontFiles = {};
+/** Put the files of these font families in pdfmake's virtual file system (each fetched once). */
+function loadWordFonts(pm, families) {
+  return Promise.all([...new Set(families.flatMap((k) => Object.values(WORD_FONTS[k] || {})))].map(async (f) => {
+    fontFiles[f] ||= fetch(`${import.meta.env.BASE_URL}fonts/${f}`).then(async (r) => {
+      if (!r.ok) throw new Error(`fonts/${f} is missing`);
+      return blobToBase64(await r.blob());
+    });
+    pm.vfs[f] = await fontFiles[f];
   }));
-  return wordFonts;
 }
 
-export async function makePdf(content, { title = 'Unique Star International School', head = 'letterhead.png', watermark = false, frame = null, footer = null, margins = MARGINS, fontSize = 10.5, font = 'Roboto' } = {}) {
+/** @param fonts more font families the content uses (keys of WORD_FONTS) besides `font` */
+export async function makePdf(content, { title = 'Unique Star International School', head = 'letterhead.png', watermark = false, frame = null, footer = null, margins = MARGINS, fontSize = 10.5, font = 'Roboto', fonts: extra = [], color = '#1d2433', lineHeight = 1.25 } = {}) {
   const [pm, image, mark] = await Promise.all([pdfMake(), head ? publicImage(head) : null, watermark ? publicImage('watermark.jpg') : null]);
-  const fonts = font === 'Roboto' ? undefined : {
+  const families = [font, ...extra].filter((k) => WORD_FONTS[k]);
+  const fonts = families.length ? {
     Roboto: { normal: 'Roboto-Regular.ttf', bold: 'Roboto-Medium.ttf', italics: 'Roboto-Italic.ttf', bolditalics: 'Roboto-MediumItalic.ttf' },
     ...WORD_FONTS,
-  };
-  if (fonts) await loadWordFonts(pm);
+  } : undefined;
+  if (fonts) await loadWordFonts(pm, families);
   const dd = {
     pageSize: 'A4',
     pageMargins: margins,
@@ -78,7 +88,7 @@ export async function makePdf(content, { title = 'Unique Star International Scho
       frame && { canvas: frame },
     ].filter(Boolean),
     footer: footer || ((page, pages) => (pages > 1 ? { text: `Page ${page} of ${pages}`, alignment: 'center', fontSize: 8, color: '#888', margin: [0, 20, 0, 0] } : null)),
-    defaultStyle: { font, fontSize, lineHeight: 1.25, color: '#1d2433' },
+    defaultStyle: { font, fontSize, lineHeight, color },
     styles: {
       title: { fontSize: 19, color: NAVY, margin: [0, 0, 0, 2] },
       sub: { bold: true, fontSize: 10.5 },
@@ -186,61 +196,67 @@ export async function feesBreakdownPdf({ parentName, term, calc, settings = {}, 
       alignment: 'right',
     },
   ];
-  return makePdf(content, { title: 'Personal School Fees Breakdown', font: 'Carlito', fontSize: 11, margins: [56, 146, 56, 40] });
+  return makePdf(content, { title: 'Personal School Fees Breakdown', font: 'Carlito', fonts: ['Serif'], fontSize: 11, margins: [56, 146, 56, 40] });
 }
 
 // ------------------------------------------------------------------ result sheets
-const BLACK = '#111111';
-const LABEL = '#d9dee7';
-const thin = { hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => '#7d8796', vLineColor: () => '#7d8796', paddingTop: () => 2.5, paddingBottom: () => 2.5, paddingLeft: () => 4, paddingRight: () => 4 };
-const head = (text, opts = {}) => ({ text, bold: false, color: '#fff', fillColor: BLACK, alignment: 'center', fontSize: 7.5, ...opts });
-const label = (text, opts = {}) => ({ text, bold: true, fillColor: LABEL, fontSize: 8, ...opts });
-const val = (text, opts = {}) => ({ text: text === null || text === undefined ? '' : String(text), alignment: 'center', bold: true, fontSize: 8.5, ...opts });
+// The result sheet follows the school's Word templates: Bahnschrift SemiBold SemiCondensed for
+// everything (Barlow Semi Condensed here), the pupil's name in Arial Black (Archivo Black), the
+// heading in ITC Avant Garde (Poppins), black header cells and blue-grey label cells.
+const BLACK = '#000000';
+const LABEL = '#d5dce4';
+const thin = { hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => '#bfbfbf', vLineColor: () => '#bfbfbf', paddingTop: () => 2, paddingBottom: () => 2, paddingLeft: () => 4, paddingRight: () => 4 };
+const head = (text, opts = {}) => ({ text, color: '#fff', fillColor: BLACK, alignment: 'center', fontSize: 7.5, lineHeight: 1.05, ...opts });
+const label = (text, opts = {}) => ({ text, fillColor: LABEL, fontSize: 9.5, ...opts });
+const val = (text, opts = {}) => ({ text: text === null || text === undefined ? '' : String(text), alignment: 'center', fontSize: 9.5, ...opts });
+const score = (text, shade, m = 1) => val(text, { fontSize: 11.5, fillColor: shade ? LABEL : null, margin: [0, m, 0, m] });
+const subject = (text, pad = 2.5) => ({ text: String(text || '').toUpperCase(), fontSize: 8.5, margin: [0, pad, 0, pad] });
 
 function resultSheet({ templateKey, fields: f, rows, photo, grades, traits }, first) {
   const pre = templateKey === 'pre_nursery';
+  // fewer subjects, taller rows: the sheet fills the page as the Word one does
+  const pad = Math.max(0.3, Math.min(7.5, 2.5 + (15 - rows.length) * 0.9));
+  // scores (11.5pt) centred on the subject's line (8.5pt); very many subjects still fit on one page
+  const m = Math.max(0, pad - 1.6);
+  const big = rows.length > 14 ? 11 : 12;
+  const gap = rows.length > 14 ? 6 : 12;
   const subjectTable = pre
     ? {
-      widths: ['*', 34, 38, 120],
+      widths: ['*', 38, 42, 128],
       body: [
-        [head('SUBJECTS', { alignment: 'left', fontSize: 9 }), head('CA', { fontSize: 9 }), head('EXAMS', { fontSize: 9 }), head('COMMENTS', { fontSize: 9 })],
-        ...rows.map((r) => [{ text: r.subject, fontSize: 8.5 }, val(r.ca, { bold: false }), val(r.exam, { bold: false, fillColor: LABEL }), val(r.remark, { bold: false, fontSize: 8 })]),
+        [head('SUBJECTS', { fontSize: 9 }), head('CA', { fontSize: 9 }), head('EXAMS', { fontSize: 9 }), head('COMMENTS', { fontSize: 9 })],
+        ...rows.map((r) => [subject(r.subject, pad), score(r.ca, false, m), score(r.exam, true, m), val(r.remark, { fontSize: 8.5 })]),
       ],
     }
     : {
-      widths: ['*', 30, 30, 34, 34, 32, 44],
+      widths: ['*', 30, 30, 34, 34, 32, 42],
       body: [
-        [head('SUBJECTS', { fontSize: 8.5 }), head('CA.1\n(20)'), head('CA.2\n(20)'), head('EXAMS\n(60)'), head('TOTAL\n(100)'), head('GRADE'), head('CLASS\nPOSITION')],
-        ...rows.map((r) => [
-          { text: r.subject, fontSize: 8.5 }, val(r.ca1, { bold: false, fillColor: LABEL }), val(r.ca2, { bold: false }),
-          val(r.exam, { bold: false, fillColor: LABEL }), val(r.total, { bold: false }), val(r.grade, { bold: false, fillColor: LABEL }), val(r.pos, { bold: false }),
-        ]),
+        [head('SUBJECTS', { fontSize: 9, margin: [0, 3, 0, 0] }), head('CA.1\n(20)'), head('CA.2\n(20)'), head('EXAMS\n(60)'), head('TOTAL\n(100)'), head('GRADE', { margin: [0, 3, 0, 0] }), head('CLASS\nPOSITION')],
+        ...rows.map((r) => [subject(r.subject, pad), score(r.ca1, true, m), score(r.ca2, false, m), score(r.exam, true, m), score(r.total, false, m), score(r.grade, true, m), score(r.pos, false, m)]),
       ],
     };
-  const perf = pre
-    ? [[head('PERFORMANCE ANALYSIS', { colSpan: 2, fontSize: 11 }), {}], [{ text: 'TOTAL GRADE', fillColor: LABEL }, val(f.overall_grade, { fillColor: LABEL })]]
-    : [
-      [head('PERFORMANCE ANALYSIS', { colSpan: 2, fontSize: 11 }), {}],
-      [{ text: 'TOTAL', fillColor: LABEL }, val(f.total_score, { fillColor: LABEL, bold: false })],
-      [{ text: 'AVERAGE SCORE', fillColor: LABEL }, val(f.average, { fillColor: LABEL, bold: false })],
-      [{ text: 'CLASS AVERAGE', fillColor: LABEL }, val(f.class_average, { fillColor: LABEL, bold: false })],
-      [{ text: 'GRADE', fillColor: LABEL }, val(f.overall_grade, { fillColor: LABEL, bold: false })],
-    ];
+  const line = (k, v) => [{ text: k, fillColor: LABEL, fontSize: big }, val(v, { fillColor: LABEL, fontSize: big })];
+  const perf = [
+    [head('PERFORMANCE ANALYSIS', { colSpan: 2, fontSize: 13, margin: [0, 1, 0, 1] }), {}],
+    ...(pre ? [line('TOTAL GRADE', f.overall_grade)]
+      : [line('TOTAL', f.total_score), line('AVERAGE SCORE', f.average), line('CLASS AVERAGE', f.class_average), line('GRADE', f.overall_grade)]),
+  ];
+  const shade = (i) => (i % 2 ? null : LABEL);
   return [
     photo
       ? { image: photo, width: 82, height: 105, absolutePosition: { x: 487, y: 26 }, ...(first ? {} : { pageBreak: 'before' }) }
       : { canvas: [{ type: 'rect', x: 0, y: 0, w: 82, h: 105, lineWidth: 1.2, lineColor: '#222' }], absolutePosition: { x: 487, y: 26 }, ...(first ? {} : { pageBreak: 'before' }) },
-    { text: 'STUDENTS RESULT SHEET', bold: true, fontSize: 15, alignment: 'center', margin: [0, 0, 0, 4] },
+    { text: 'STUDENTS RESULT SHEET', font: 'Gothic', fontSize: 16.5, alignment: 'center', margin: [0, 0, 0, 4] },
     {
       table: {
-        widths: [62, '*', 92, 56, 50, 36, 26, 24],
+        widths: [62, '*', 96, 56, 50, 36, 26, 26],
         body: [
-          [label('NAME:', { alignment: 'center' }), val(f.name, { colSpan: 3, bold: false, fontSize: 9 }), {}, {}, label('CLASS:', { alignment: 'center' }), val(f.class, { colSpan: 3 }), {}, {}],
-          [label('TERM:', { alignment: 'center' }), val(f.term), label('SESSION:', { alignment: 'center' }), val(f.session), label('REG. NO:', { alignment: 'center' }), val(f.reg_no, { colSpan: 3 }), {}, {}],
-          [label('DAYS ABSENT', { alignment: 'center' }), val(f.days_absent), label('NUMBER OF SCHOOL DAYS', { alignment: 'center', fontSize: 7.5 }), val(f.school_days), label('AGE', { alignment: 'center' }), val(f.age), label('SEX', { alignment: 'center' }), val(f.sex)],
+          [label('NAME:', { alignment: 'center' }), val(f.name, { colSpan: 3, font: 'Black', fontSize: 10.5 }), {}, {}, label('CLASS:', { alignment: 'center', bold: true }), val(f.class, { colSpan: 3, bold: true }), {}, {}],
+          [label('TERM:', { alignment: 'center' }), val(f.term, { bold: true }), label('SESSION:', { alignment: 'center', bold: true }), val(f.session, { bold: true }), label('REG. NO:', { alignment: 'center', bold: true }), val(f.reg_no, { colSpan: 3, bold: true }), {}, {}],
+          [label('DAYS ABSENT', { alignment: 'center' }), val(f.days_absent, { bold: true }), label('NUMBER OF SCHOOL DAYS', { alignment: 'center', bold: true, fontSize: 8.5 }), val(f.school_days, { bold: true }), label('AGE', { alignment: 'center', bold: true }), val(f.age, { bold: true }), label('SEX', { alignment: 'center', bold: true }), val(f.sex, { bold: true })],
         ],
       },
-      layout: thin, margin: [0, 0, 0, 10],
+      layout: thin, margin: [0, 0, 0, gap - 2],
     },
     {
       columns: [
@@ -248,30 +264,31 @@ function resultSheet({ templateKey, fields: f, rows, photo, grades, traits }, fi
           width: '*',
           stack: [
             { table: { headerRows: 1, ...subjectTable }, layout: thin },
-            { table: { widths: ['*', '*'], body: perf }, layout: thin, margin: [0, 14, 0, 0], fontSize: 9 },
+            { table: { widths: ['*', '*'], body: perf }, layout: thin, margin: [0, gap, 0, 0] },
           ],
         },
         {
-          width: 118,
+          width: 124,
           stack: [
-            { table: { widths: ['*', 26], body: [[head('PERSONALITY PROFILE', { colSpan: 2 }), {}], ...traits.map(([k, l], i) => [{ text: l.toUpperCase(), fontSize: 7, fillColor: i % 2 ? null : LABEL }, val(f[k], { fontSize: 8 })])] }, layout: thin },
-            { table: { widths: [34, 20, '*'], body: [[head('GRADING SCHEME', { colSpan: 3 }), {}, {}], ...grades.map((g, i) => [
-              val(g.range, { bold: false, fontSize: 7, fillColor: i % 2 ? null : LABEL }), val(g.grade, { bold: false, fontSize: 7, fillColor: i % 2 ? null : LABEL }), val(g.remark, { bold: false, fontSize: 6.5, fillColor: i % 2 ? null : LABEL })])] }, layout: thin, margin: [0, 12, 0, 0] },
+            { table: { widths: ['*', 26], body: [[head('PERSONALITY PROFILE', { colSpan: 2, fontSize: 8, margin: [0, 1, 0, 1] }), {}],
+              ...traits.map(([k, l], i) => [{ text: l.toUpperCase(), fontSize: 7.5, fillColor: shade(i), margin: [0, 3, 0, 3] }, val(f[k], { fontSize: 9, fillColor: shade(i), margin: [0, 2, 0, 2] })])] }, layout: thin },
+            { table: { widths: [36, 20, '*'], body: [[head('GRADING SCHEME', { colSpan: 3, fontSize: 9.5, margin: [0, 1, 0, 1] }), {}, {}],
+              ...grades.map((g, i) => [val(g.range, { fontSize: 8.5, fillColor: shade(i) }), val(g.grade, { fontSize: 8.5, fillColor: shade(i) }), val(g.remark, { fontSize: 8, fillColor: shade(i) })])] }, layout: thin, margin: [0, 12, 0, 0] },
           ],
         },
       ],
-      columnGap: 14,
+      columnGap: 12,
     },
     {
       table: {
-        widths: [80, '*'],
+        widths: [86, '*'],
         body: [
-          [head('COMMENT', { colSpan: 2, fontSize: 12 }), {}],
-          [{ text: f.comment || ' ', colSpan: 2, bold: true, fontSize: 9.5, margin: [2, 3, 2, 6] }, {}],
-          [{ text: 'TEACHER:', italics: true, fontSize: 11, fillColor: LABEL, alignment: 'center' }, { text: f.teacher || '', italics: true, fontSize: 11 }],
+          [head('COMMENT', { colSpan: 2, fontSize: 13, margin: [0, 1, 0, 1] }), {}],
+          [{ text: f.comment || ' ', colSpan: 2, bold: true, fontSize: 11, lineHeight: 1.15, margin: [2, 3, 2, 5] }, {}],
+          [{ text: 'TEACHER:', italics: true, fontSize: 13, fillColor: LABEL, alignment: 'center' }, { text: f.teacher || '', italics: true, fontSize: 13 }],
         ],
       },
-      layout: thin, margin: [0, 14, 0, 0],
+      layout: thin, margin: [0, gap, 0, 0],
     },
   ];
 }
@@ -283,7 +300,7 @@ function resultSheet({ templateKey, fields: f, rows, photo, grades, traits }, fi
 export async function resultSheetsPdf(sheets, { grades, traits, title = 'Result sheet' }) {
   const g = grades.map((x, i) => ({ ...x, range: i ? `${x.min}-${grades[i - 1].min - 1}` : `${x.min}-100` }));
   const content = sheets.flatMap((s, i) => resultSheet({ ...s, grades: g, traits }, i === 0));
-  return makePdf(content, { title, head: 'letterhead-result.png', watermark: true, margins: [28, 140, 28, 20], fontSize: 9 });
+  return makePdf(content, { title, head: 'letterhead-result.png', watermark: true, margins: [28, 142, 28, 18], font: 'Bahn', fonts: ['Black', 'Gothic'], fontSize: 9.5, color: '#000', lineHeight: 1.1 });
 }
 
 // ------------------------------------------------------------------ transfer certificate
@@ -325,7 +342,7 @@ export async function transferCertificatePdf(d, { photo = null } = {}) {
   });
   const content = [
     { image: crest, width: 52, alignment: 'center', margin: [0, 0, 0, 3] },
-    { text: 'UNIQUE STAR INTERNATIONAL SCHOOL', bold: true, fontSize: 17.5, color: NAVY, alignment: 'center', characterSpacing: 0.6 },
+    { text: 'UNIQUE STAR INTERNATIONAL SCHOOL', font: 'Impact', fontSize: 22, color: NAVY, alignment: 'center', characterSpacing: 0.3 },
     { text: 'Elijiji Estate, Off East/West Road, Near Orian Hotel, Rumuodara, Port Harcourt', fontSize: 8.5, color: '#4a5468', alignment: 'center', margin: [0, 2, 0, 0] },
     { text: 'www.uniquestarschools.com', fontSize: 8.5, color: '#4a5468', alignment: 'center' },
     { text: 'Creativity through Knowledge', italics: true, fontSize: 8.5, color: GOLD, alignment: 'center', margin: [0, 2, 0, 6] },
@@ -382,6 +399,7 @@ export async function transferCertificatePdf(d, { photo = null } = {}) {
   return makePdf(content, {
     title: 'Transfer certificate',
     head: null,
+    fonts: ['Impact'],
     watermark: true,
     frame: certificateFrame(),
     margins: [60, 42, 60, 54],
