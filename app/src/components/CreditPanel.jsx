@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../supabase.js';
 import { naira } from '../lib/messages.js';
-import { ACTIONS, MIN_TERMS_FOR_EXCELLENT, SERIOUS_BALANCE_PCT, actionAllowed, guidance } from '../lib/credit.js';
+import { ACTIONS, BONUS_PER_TERM, MIN_TERMS_FOR_EXCELLENT, RECORD_STAGES, SERIOUS_BALANCE_PCT, STAGES, actionAllowed, guidance, termLabel } from '../lib/credit.js';
 
 /** "92 · Excellent" */
 export function CreditChip({ credit, long }) {
@@ -23,14 +23,13 @@ export function CreditBanner({ credit, balance, onOpen }) {
 const fmtDay = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const PROMISE = { kept: ['Kept', 'ok'], broken: ['Broken', 'bad'], pending: ['Not yet due', ''] };
 
-export default function CreditPanel({ ctx, row, credit, prior, onChanged }) {
+export default function CreditPanel({ ctx, row, credit, onChanged }) {
   const { notify, isSuper } = ctx;
   const [log, setLog] = useState([]);
   const [action, setAction] = useState('reminder');
   const [note, setNote] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [rec, setRec] = useState({ prior_on_time: prior?.prior_on_time ?? 0, prior_late: prior?.prior_late ?? 0, prior_defaulted: prior?.prior_defaulted ?? 0, note: prior?.note ?? '' });
 
   async function loadLog() {
     const { data } = await supabase.from('fee_actions').select('*').eq('family_id', row.family_id).order('created_at', { ascending: false }).limit(30);
@@ -62,30 +61,28 @@ export default function CreditPanel({ ctx, row, credit, prior, onChanged }) {
     if (error) return notify(error.message);
     loadLog();
   }
-  async function saveRecord() {
-    const n = (v) => Math.max(0, parseInt(v, 10) || 0);
-    const { error } = await supabase.from('family_credit').upsert({
-      family_id: row.family_id, prior_on_time: n(rec.prior_on_time), prior_late: n(rec.prior_late),
-      prior_defaulted: n(rec.prior_defaulted), note: rec.note.trim() || null, updated_by: ctx.session.user.id,
-    });
+  async function saveRecord(termId, stage) {
+    const q = stage
+      ? supabase.from('family_term_records').upsert({ family_id: row.family_id, term_id: termId, stage, updated_by: ctx.session.user.id })
+      : supabase.from('family_term_records').delete().eq('family_id', row.family_id).eq('term_id', termId);
+    const { error } = await q;
     if (error) return notify(error.message);
-    notify('Record saved ✓ — score updated');
+    notify('Saved ✓ — score updated');
     onChanged();
   }
-  const setN = (k) => (e) => setRec({ ...rec, [k]: e.target.value.replace(/\D/g, '') });
 
   return (
     <>
       <div className={`card pad credit-card ${credit.band.tone}`}>
         <div className="credit-score"><b>{credit.score}</b><span>/ 100</span><em>{credit.band.label}</em></div>
         <p style={{ margin: '6px 0 0' }}>{guidance(credit, balance)}</p>
-        {credit.capped && <p className="muted" style={{ fontSize: 13, margin: '6px 0 0' }}>Excellent needs at least {MIN_TERMS_FOR_EXCELLENT} terms on record — add the family's record from before the app below.</p>}
+        {credit.capped && <p className="muted" style={{ fontSize: 13, margin: '6px 0 0' }}>Excellent needs at least {MIN_TERMS_FOR_EXCELLENT} terms on record. Paying this term in full counts as one.</p>}
       </div>
 
       <div className="card pad">
         {credit.parts.map((p) => (
           <div key={p.key} className="credit-part">
-            <div className="score-top"><span>{p.label}</span><b>{Math.round(p.points)} / {p.max}</b></div>
+            <div className="score-top"><span>{p.label}</span><b>{p.bonus ? `+${p.points}` : Math.round(p.points)} / {p.bonus ? `+${p.max}` : p.max}</b></div>
             <div className="progress"><i style={{ width: `${(100 * p.points) / p.max}%` }} /></div>
             <small className="muted">{p.reason}</small>
           </div>
@@ -138,15 +135,21 @@ export default function CreditPanel({ ctx, row, credit, prior, onChanged }) {
         ))}
       </div>
 
-      <div className="section-title">Record before the app</div>
-      <p className="note" style={{ textAlign: 'left', marginTop: 0 }}>From the old ledgers: how this family paid in earlier terms. It counts in the payment history.</p>
-      <div className="three">
-        <label className="field"><span>Terms paid on time</span><input inputMode="numeric" value={rec.prior_on_time} onChange={setN('prior_on_time')} /></label>
-        <label className="field"><span>Paid, but late</span><input inputMode="numeric" value={rec.prior_late} onChange={setN('prior_late')} /></label>
-        <label className="field"><span>Mostly unpaid</span><input inputMode="numeric" value={rec.prior_defaulted} onChange={setN('prior_defaulted')} /></label>
-      </div>
-      <label className="field"><span>Note</span><input value={rec.note} onChange={(e) => setRec({ ...rec, note: e.target.value })} placeholder="e.g. Always paid in full since 2021" /></label>
-      <button className="btn btn-soft" onClick={saveRecord}>Save record</button>
+      {credit.history.length > 0 && (
+        <>
+          <div className="section-title">Earlier terms</div>
+          <p className="note" style={{ textAlign: 'left', marginTop: 0 }}>When did this family finish paying? Payments made before the app are not in it; until you choose, the app goes by what was still owed from the term.</p>
+          {credit.history.map((h) => (
+            <label key={h.term.id} className="field"><span>{termLabel(h.term)}{h.source === 'app' ? ' — from payments in the app' : ''}</span>
+              <select value={h.record?.stage || ''} onChange={(e) => saveRecord(h.term.id, e.target.value)}>
+                <option value="">{h.source === 'app' ? 'From the payments' : 'Work it out'}: {STAGES[h.outcome.stage].short}</option>
+                {RECORD_STAGES.map((k) => <option key={k} value={k}>{STAGES[k].short}</option>)}
+              </select>
+            </label>
+          ))}
+        </>
+      )}
+      <p className="note">Paying in full before resumption scores highest and earns {BONUS_PER_TERM} bonus points a term; then before the first test, before the exams, after the exams.</p>
       <p className="note">Serious measures need a Poor score, a balance of {SERIOUS_BALANCE_PCT}% or more of the fees, and a pattern of default.</p>
     </>
   );

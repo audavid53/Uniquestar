@@ -59,7 +59,8 @@ export default function ConfirmPayment({ token, claimId, onDone }) {
     const current = (view.terms || []).find((t) => t.is_current);
     const vars = paymentVars(base, { amount: numbers.amount, items: numbers.items, after: numbers.after, before: numbers.before,
       payoffDate: form.payoff_date, carryForward: form.carry_forward, nextTerm: base.next_term,
-      feesTermIsCurrent: !current || current.id === view.term?.id });
+      feesTermIsCurrent: !current || current.id === view.term?.id,
+      paidOn: form.paid_on, resumption: view.settings?.resumption_date, term: view.term || {} });
     return renderTemplate(view.template, vars);
   }, [numbers, view, form]);
   const message = edited ?? draft;

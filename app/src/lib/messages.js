@@ -3,6 +3,7 @@
 // value is left out, so lines such as "Discount — {{discount}}" disappear when there is none.
 
 import { TERM_WORDS } from './fees.js';
+import { nextMilestone } from './credit.js';
 
 export const PLACEHOLDERS = {
   parent_name: 'Mr./Mrs. and surname, e.g. Mrs. Okafor',
@@ -34,7 +35,36 @@ export const PLACEHOLDERS = {
   cleared_sentence: '"Thank you for clearing your first-term balance." when this payment clears it (payment confirmation)',
   balance_paragraph: 'Balance sentence after a payment (payment confirmation)',
   commitment_sentence: 'Encouragement to pay the rest before resumption; left out when fully paid (payment confirmation)',
+  credit_note: 'A gentle word about the credit score: thanks for paying before resumption (bonus points, more grace in future), or a nudge to pay early to keep a good score',
 };
+
+const dayOf = (d) => { const x = new Date(typeof d === 'string' ? `${d.slice(0, 10)}T00:00:00` : d); x.setHours(0, 0, 0, 0); return x; };
+
+/**
+ * One or two sentences about the parent credit score, kept vague (no numbers).
+ * @param balance    what is still owed after any payment
+ * @param resumption the resumption date of the term being collected
+ * @param term       that term with its dates (first test, exams, last day), when known
+ * @param on         the day it is about: today, or the day of the payment
+ * @param wards      "ward" or "wards"
+ * @param afterPayment true in a payment confirmation
+ */
+export function creditNote({ balance, resumption, term = {}, on = new Date(), wards = 'ward', afterPayment = false }) {
+  const before = resumption && dayOf(on) < dayOf(resumption);
+  const grace = `so should you ever fall short in future, your ${wards} will be given more grace`;
+  if (Number(balance) <= 0) {
+    return before
+      ? `Thank you for paying before resumption. This commitment helps us plan better and attracts bonus points to your credit score, ${grace}.`
+      : 'Thank you for completing your payment. Your commitment helps us plan better and keeps your credit score in good standing.';
+  }
+  if (before) {
+    return `${afterPayment ? 'Completing your payment' : 'Paying in full'} before resumption on ${longDate(resumption)} helps us plan better and attracts bonus points to your credit score, ${grace}.`;
+  }
+  const next = nextMilestone({ ...term, starts_on: null }, on);
+  if (next && next.stage !== 'after_exam') return `Please pay the balance before ${next.name} on ${longDate(next.on)} to maintain a good credit score.`;
+  return 'Please pay the balance as soon as possible to maintain a good credit score.';
+}
+const wardsOf = (n) => (n > 1 ? 'wards' : 'ward');
 
 /** What a payment was for. Only school fees count towards the fees balance. */
 export const PURPOSES = {
@@ -109,7 +139,7 @@ export const titleCase = (s) => String(s || '').toLowerCase().replace(/(^|[\s'-]
  * @param calc   familyBill() result
  * @param attachments labels of the PDFs that go with this message, in order
  */
-export function familyVars({ family, to, children = [], calc, term, previousTerm, nextTerm, settings = {}, attachments = [] }) {
+export function familyVars({ family, to, children = [], calc, term, previousTerm, nextTerm, settings = {}, attachments = [], today = new Date() }) {
   const termWord = (t) => (t ? TERM_WORDS[t.name] || t.name : '');
   const kids = children.map((c) => `${titleCase(c.first_name || c.name || '')}${c.className ? ` (${c.className})` : ''}`.trim()).filter(Boolean);
   const v = {
@@ -139,6 +169,7 @@ export function familyVars({ family, to, children = [], calc, term, previousTerm
       paid: nz(calc.paid),
       balance: naira(Math.max(0, calc.balance)),
       balance_after_payments: calc.paid ? naira(Math.max(0, calc.balance)) : '',
+      credit_note: creditNote({ balance: calc.balance, resumption: settings.resumption_date || term?.starts_on, term: term || {}, on: today, wards: wardsOf(children.length) }),
     });
   }
   return v;
@@ -152,7 +183,7 @@ export function familyVars({ family, to, children = [], calc, term, previousTerm
  * @param before      familyBill() without it
  * @param feesTermIsCurrent false when the fees are for the coming term (end-of-term payments)
  */
-export function paymentVars(base, { amount, items = [], after, before, payoffDate, carryForward, nextTerm, feesTermIsCurrent = true }) {
+export function paymentVars(base, { amount, items = [], after, before, payoffDate, carryForward, nextTerm, feesTermIsCurrent = true, paidOn = new Date(), resumption = null, term = {} }) {
   const due = longDate(payoffDate) || base.payoff_date;
   const others = items.filter((i) => Number(i.amount) > 0);
   const fees = Math.max(0, Number(amount) - others.reduce((a, i) => a + Number(i.amount), 0));
@@ -189,6 +220,7 @@ export function paymentVars(base, { amount, items = [], after, before, payoffDat
     cleared_sentence: cleared ? `Thank you for clearing your ${prevWord} balance. ` : '',
     balance: naira(Math.max(0, after.balance)), outstanding_left: nz(after.outstandingLeft),
     paid: nz(after.paid), payoff_date: due, balance_paragraph: para, commitment_sentence: commitment,
+    credit_note: creditNote({ balance: after.balance, resumption, term, on: paidOn, wards: base.child_word === 'children' ? 'wards' : 'ward', afterPayment: true }),
   };
 }
 

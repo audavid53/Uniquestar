@@ -134,7 +134,7 @@ export default function Finance({ ctx }) {
 
       {open && <Family ctx={ctx} data={data} settings={settings} row={data.rows.find((r) => r.family_id === open)} onClose={() => setOpen(null)} onChanged={reload} />}
       {paying && <PickFamily data={data} onClose={() => setPaying(false)} onPick={(id) => { setPaying(false); setOpen(id); }} />}
-      {showSettings && <Settings ctx={ctx} settings={settings} onClose={() => setShowSettings(false)} onSaved={(s) => { setSettings(s); setShowSettings(false); if (s.fees_term_id) setTermId(s.fees_term_id); }} />}
+      {showSettings && <Settings ctx={ctx} settings={settings} onClose={() => setShowSettings(false)} onSaved={(s) => { setSettings(s); setShowSettings(false); if (s.fees_term_id) setTermId(s.fees_term_id); reload(); }} />}
     </>
   );
 }
@@ -361,7 +361,7 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
       )}
       {tab === 'remind' && <Reminder ctx={ctx} data={data} settings={settings} row={row} family={family} calc={calc} onSent={loadMore} />}
       {tab === 'breakdown' && <Breakdown ctx={ctx} data={data} settings={settings} row={row} family={family} calc={calc} onSent={loadMore} />}
-      {tab === 'credit' && <CreditPanel ctx={ctx} row={row} credit={data.credit[row.family_id]} prior={data.creditInputs.priors.find((p) => p.family_id === row.family_id)} onChanged={onChanged} />}
+      {tab === 'credit' && <CreditPanel ctx={ctx} row={row} credit={data.credit[row.family_id]} onChanged={onChanged} />}
       {tab === 'history' && <History ctx={ctx} row={row} history={history} onAdded={() => { loadMore(); onChanged(); }} />}
       {tab === 'bill' && <BillAndContacts ctx={ctx} data={data} row={row} family={family} onChanged={onChanged} />}
 

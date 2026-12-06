@@ -175,16 +175,21 @@ export default function Admin({ ctx }) {
 
 function TermCard({ t, onSave }) {
   const [days, setDays] = useState(t.school_days ?? '');
-  const [ends, setEnds] = useState(t.ends_on ?? '');
+  const [dates, setDates] = useState({ starts_on: t.starts_on ?? '', test_on: t.test_on ?? '', exam_on: t.exam_on ?? '', ends_on: t.ends_on ?? '' });
+  const date = (k, label) => <label className="field"><span>{label}</span><input type="date" value={dates[k]} onChange={(e) => setDates({ ...dates, [k]: e.target.value })} /></label>;
   return (
     <div className="card pad">
       <div className="score-top"><span className="name">{t.name} {t.session}</span>
         {t.is_current ? <span className="tag ok">Current term</span> : <button className="link" onClick={() => onSave({ is_current: true })}>Make current</button>}</div>
       <div className="two">
+        {date('starts_on', 'Resumption')}
+        {date('test_on', 'First test')}
+        {date('exam_on', 'Exams begin')}
+        {date('ends_on', 'Last day')}
         <label className="field"><span>School days</span><input inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ''))} /></label>
-        <label className="field"><span>Last day</span><input type="date" value={ends} onChange={(e) => setEnds(e.target.value)} /></label>
       </div>
-      <button className="btn btn-soft" onClick={() => onSave({ school_days: days === '' ? null : Number(days), ends_on: ends || null })}>Save</button>
+      <p className="note" style={{ textAlign: 'left', marginTop: -8, marginBottom: 12 }}>The credit score rewards families who pay in full before resumption, then before the first test, before the exams.</p>
+      <button className="btn btn-soft" onClick={() => onSave({ school_days: days === '' ? null : Number(days), ...Object.fromEntries(Object.entries(dates).map(([k, v]) => [k, v || null])) })}>Save</button>
     </div>
   );
 }

@@ -75,13 +75,14 @@ async function fetchAll(build) {
 
 /** What the credit score looks at, for every family and every term. */
 async function loadCreditInputs() {
-  const [statusRows, payments, followups, priors] = await Promise.all([
+  const [statusRows, payments, followups, records, settings] = await Promise.all([
     fetchAll(() => supabase.from('fee_status').select('family_id, term_id, total_due, paid').order('family_id').order('term_id')),
     fetchAll(() => supabase.from('payments').select('family_id, term_id, amount, paid_on').eq('purpose', 'school_fees').order('paid_on').order('id')),
     fetchAll(() => supabase.from('fee_followups').select('id, family_id, created_at, promised_on, promised_amount').not('promised_on', 'is', null).order('created_at')),
-    fetchAll(() => supabase.from('family_credit').select('*').order('family_id')),
+    fetchAll(() => supabase.from('family_term_records').select('*').order('family_id').order('term_id')),
+    loadSettings(),
   ]);
-  return { statusRows, payments, followups, priors };
+  return { statusRows, payments, followups, records, settings };
 }
 
 export function childrenOf(data, familyId) {

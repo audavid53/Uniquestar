@@ -42,21 +42,35 @@ Laid out like the *Fees Ledger* sheet: per family, the term's fees after discoun
 
 ### Parent credit score
 
-Measures such as **withholding privileges** or a **fee drive** are for serious and persistent fee defaults, never for a small balance or a one-off delay from a family that has always paid. Every family that owes shows a **★ score** (0–100) in the lists, and a banner at the top of the family with what staff should do. The **★ Credit score** tab explains it:
+Measures such as **withholding privileges** or a **fee drive** are for serious and persistent fee defaults, never for a small balance or a one-off delay from a family that has always paid. The score also rewards **paying early**. It counts from **1st Term 2026/2027** (ended 3 December 2026); nothing before it counts.
+
+Every family that owes shows a **★ score** (0–100) in the lists, and a banner at the top of the family with what staff should do. The **★ Credit score** tab explains it.
+
+Each term is judged by **when its fees were paid in full**, using the term's dates (Admin → Terms: *Resumption*, *First test*, *Exams begin*, *Last day*; for the term being collected, the resumption date in Finance settings):
+
+| Paid in full | Counts as |
+| --- | --- |
+| before resumption | 100% **+ 5 bonus points** |
+| before the first test | 85% |
+| before the exams | 70% |
+| after the exams (by the last day) | 55% |
+| after the term ended | 40% |
+| not paid in full | 30% × the share paid |
 
 | Part | Points | What it looks at |
 | --- | --- | --- |
-| Payment history | 40 | Earlier terms: paid in full on time, paid late, part-paid, mostly unpaid. Terms in the app, plus the **record before the app** the bursar enters (from the old ledgers). No record yet: benefit of the doubt (28). |
-| This term | 20 | How much of this term's fees is paid so far. |
+| Payment history | 40 | Earlier terms since 1st Term 2026/2027, by when they were paid. 1st Term's payments are not in the app: it is read from what was still owed from it on the 2nd Term bill (nothing owed = paid in full, date not known), and the bursar can set when each family finished paying (*Earlier terms*). |
+| This term | 20 | Paid in full: by when. Otherwise the best stage still within reach × how much is paid, so every early payment raises the score at once. |
 | Promises | 15 | Promises to pay (History tab, with a date) kept or broken (3 days' grace). |
 | Last term's debt | 25 | How much of last term's outstanding is still unpaid. |
+| Early payment bonus | +10 | 5 points for each term paid in full before resumption. |
 
-**80+ Excellent** (a trusted payer; needs at least two terms on record) · **65–79 Good** · **45–64 Fair** · **below 45 Poor**.
+**80+ Excellent** (needs two terms on record; the term being collected counts once paid) · **65–79 Good** · **45–64 Fair** · **below 45 Poor**.
 
 * Excellent / Good: reminders and payment plans only. Fair: a call or meeting first, then a final notice.
-* Withholding privileges or a fee drive is **within policy only** when the score is Poor **and** the balance is 25% or more of the fees **and** there is a pattern (last term's fees unpaid, a broken promise or an earlier term not paid). Those families are listed under **⚠ Serious default**.
+* Withholding privileges or a fee drive is **within policy only** when the score is Poor **and** the balance is 25% or more of the fees **and** there is a pattern: at least two of last term's fees unpaid, a broken promise, below 60% after resumption, two or more earlier terms not paid. Those families are listed under **⚠ Serious default**.
 * **Record an action** logs reminders, calls, payment plans, final notices and serious measures with the score at the time. An action outside the policy is refused unless a **super admin** writes the reason (checked in the database too); the log can only be deleted by a super admin.
-* Set each term's **last day** (Admin → Terms) so the app can tell *on time* from *late*.
+* **Messages** mention the score gently with `{{credit_note}}` (in the fees reminder, breakdown, end-of-term packet and payment confirmation), e.g. *Thank you for paying before resumption. This commitment helps us plan better and attracts bonus points to your credit score, so should you ever fall short in future, your wards will be given more grace.* — or, while something is owed, an encouragement to pay before resumption (or before the first test / exams) to keep a good credit score.
 
 ### Payments sent on WhatsApp
 
