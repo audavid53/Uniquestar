@@ -414,3 +414,21 @@ label.btn { cursor: pointer; }
 .rewrite { display: flex; gap: 8px; margin: 8px 0 4px; }
 .rewrite input { flex: 1; min-width: 0; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 12px; font-size: 16px; background: #fff; outline: none; }
 .rewrite .btn { width: auto; flex: none; margin: 0; }
+
+/* ---------- parent credit score ---------- */
+.three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 10px; }
+.three .field > span { min-height: 2.6em; }
+.credit-banner b { display: block; }
+.credit-banner span { font-weight: 500; }
+.credit-card .credit-score { display: flex; align-items: baseline; gap: 6px; }
+.credit-card .credit-score b { font-size: 40px; line-height: 1; font-variant-numeric: tabular-nums; }
+.credit-card .credit-score span { color: var(--muted); font-weight: 600; }
+.credit-card .credit-score em { margin-left: auto; font-style: normal; font-weight: 700; font-size: 18px; }
+.credit-card.ok .credit-score b, .credit-card.ok em { color: var(--ok); }
+.credit-card.warn .credit-score b, .credit-card.warn em { color: var(--warn); }
+.credit-card.bad .credit-score b, .credit-card.bad em { color: var(--bad); }
+.credit-part + .credit-part { margin-top: 12px; }
+.credit-part .score-top { margin-bottom: 4px; }
+.credit-part .score-top span { flex: 1; font-weight: 600; }
+.credit-part .progress { margin: 0 0 3px; }
+.credit-part small { font-size: 12px; }

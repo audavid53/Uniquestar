@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../supabase.js';
 import { familyBill, neighbourTerm, TERM_WORDS } from './fees.js';
+import { scoreAll } from './credit.js';
 import { functionError } from './functionError.js';
 
 /** Call the "whatsapp" edge function; throws with a readable message. */
@@ -32,14 +33,15 @@ export function useFinance(termId, terms) {
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     if (!termId) return;
-    const [st, fs, rt, fam, cl] = await Promise.all([
+    const [st, fs, rt, fam, cl, cr] = await Promise.all([
       supabase.from('students').select('id, family_id, child_order, surname, first_name, other_names, classes(name, fee_band, sort_order)').eq('active', true),
       supabase.from('fee_followup_status').select('*').eq('term_id', termId).order('surname'),
       supabase.from('fee_rates').select('fee_band, total_fees, tuition').eq('term_id', termId),
       supabase.from('families').select('id, surname, father_name, mother_name, father_phone, mother_phone, email, notes, status'),
       supabase.from('payment_claims').select('id, status').in('status', ['new', 'awaiting_approval', 'approved']),
+      loadCreditInputs().then((data) => ({ data }), (error) => ({ error })),
     ]);
-    const bad = [st, fs, rt, fam, cl].find((r) => r.error);
+    const bad = [st, fs, rt, fam, cl, cr].find((r) => r.error);
     if (bad) { setError(bad.error.message); return; }
     const kids = {};
     for (const s of st.data) if (s.family_id) (kids[s.family_id] ||= []).push(s);
@@ -51,11 +53,35 @@ export function useFinance(termId, terms) {
       rows: fs.data, kids, rates, families, term,
       previousTerm: neighbourTerm(terms, term, -1), nextTerm: neighbourTerm(terms, term, 1),
       claims: cl.data,
+      credit: scoreAll({ ...cr.data, terms, termId, currentRows: fs.data }),
+      creditInputs: cr.data,
     });
     setError('');
   }, [termId, terms]);
   useEffect(() => { load(); }, [load]);
   return { data: state, error, reload: load };
+}
+
+/** Every row of a query, past the 1,000-row page limit. */
+async function fetchAll(build) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await build().range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) return out;
+  }
+}
+
+/** What the credit score looks at, for every family and every term. */
+async function loadCreditInputs() {
+  const [statusRows, payments, followups, priors] = await Promise.all([
+    fetchAll(() => supabase.from('fee_status').select('family_id, term_id, total_due, paid').order('family_id').order('term_id')),
+    fetchAll(() => supabase.from('payments').select('family_id, term_id, amount, paid_on').eq('purpose', 'school_fees').order('paid_on').order('id')),
+    fetchAll(() => supabase.from('fee_followups').select('id, family_id, created_at, promised_on, promised_amount').not('promised_on', 'is', null).order('created_at')),
+    fetchAll(() => supabase.from('family_credit').select('*').order('family_id')),
+  ]);
+  return { statusRows, payments, followups, priors };
 }
 
 export function childrenOf(data, familyId) {

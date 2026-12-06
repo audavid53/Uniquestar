@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { familyBill, followUpOrder, neighbourTerm, scheduleDiscount } from './fees.js';
+import { discountedBill, extraDiscount, familyBill, followUpOrder, neighbourTerm, scheduleDiscount } from './fees.js';
 import { familyVars, forRecipient, intlPhone, parentName, paymentVars, recipients, renderTemplate, unknownPlaceholders } from './messages.js';
 import { parseLetter, letterHtml } from './letter.js';
 
@@ -146,4 +146,28 @@ test('the multi-child discount follows the fee schedule', () => {
   assert.equal(scheduleDiscount([line(55000), line(50000), line(50000)]).amount, 10000);
   assert.equal(scheduleDiscount([line(55000), line(50000), line(50000), line(50000)]).amount, 25000);
   assert.equal(scheduleDiscount([line(55000), line(55000), line(55000), line(50000), line(50000)]).amount, 50000);
+});
+
+test('an extra discount comes off total tuition, on top of the fee schedule discount', () => {
+  const line = (fee, tuition) => ({ fee, tuition });
+  const three = [line(79000, 55000), line(74000, 50000), line(74000, 50000)]; // tuition 155,000
+  assert.deepEqual(extraDiscount(three, { pct: 10 }), { tuition: 155000, pct: 10, fromPct: 15500, fixed: 0, amount: 15500 });
+  assert.equal(extraDiscount(three, { pct: 10, amount: 5000 }).amount, 20500);
+  assert.equal(extraDiscount(three, { pct: 250 }).pct, 100); // never more than 100%
+  assert.equal(extraDiscount(three).amount, 0);
+
+  const b = discountedBill(three, { pct: 10 });
+  assert.equal(b.scheduled, 227000);
+  assert.equal(b.schedule.amount, 10000); // 3rd child: ₦10,000 still stands
+  assert.equal(b.discount, 25500);
+  assert.equal(b.feesAfterDiscount, 201500);
+
+  const four = [...three, line(74000, 50000)];
+  const f = discountedBill(four, { pct: 5 });
+  assert.equal(f.schedule.amount, 25000); // half the 4th child's tuition still stands
+  assert.equal(f.extra.amount, 10250); // 5% of 205,000
+  assert.equal(f.feesAfterDiscount, 301000 - 25000 - 10250);
+
+  assert.equal(discountedBill([line(null, null)]), null); // no rate for the class yet
+  assert.equal(discountedBill([line(50000, 40000)], { amount: 90000 }).feesAfterDiscount, 0); // never below zero
 });

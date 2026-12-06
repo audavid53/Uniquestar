@@ -31,13 +31,32 @@ The app can be added to a phone's home screen (web-app manifest with the school 
 Laid out like the *Fees Ledger* sheet: per family, the term's fees after discount, **last term's outstanding**, total due, paid and balance.
 
 * The top cards show what has been collected, what is left, and how much of **last term's outstanding** is still unpaid.
-* Filters: **Follow up** (who to chase first: owing last term, below 60% of fees, longest since a reminder), **Owe last term**, **Below 60%**, **Owing**, **Paid**, **WhatsApp payments**. Any list downloads as a PDF.
+* Filters: **Follow up** (who to chase first: owing last term, below 60% of fees, longest since a reminder), **Owe last term**, **Below 60%**, **⚠ Serious default** (see the credit score below), **Owing**, **Paid**, **WhatsApp payments**. Any list downloads as a PDF.
 * **＋ Record a payment** → pick the family → type the amount, choose **Cash / Transfer / POS**, save. The new balance shows before saving. Payments clear last term's outstanding first.
 * **Split a payment**: one amount can be divided into school fees and other bills: **Uniform**, **Lesson fee**, **Books** or **Other** (with a description). E.g. ₦88,000 = ₦66,000 school fees + ₦22,000 uniform. Split it while recording, later with **✂ Split** on a saved payment, or on the confirmation screen before it is sent. The parts are saved as linked rows (`resplit_payment` replaces them in one step); only the school-fees part counts towards the fees balance, and the confirmation message names each part.
 * Once the proprietress confirms a payment it shows 🔒 *Confirmed* and only a super admin can edit or delete it.
 * **Bill & contacts** fills in the **number of children** from the class lists, with each child's tuition and the schedule discount (3 children ₦10,000; 4 children half the 4th child's tuition; 5 or more the 5th child's tuition).
+* **Extra discount** (Bill & contacts): on top of the schedule discount, give a family a **percentage of their total tuition** (every child's tuition added up) and/or a **fixed ₦ amount**, with a reason. E.g. 3 children, tuition ₦155,000, 10% extra: ₦10,000 (3rd child) + ₦15,500 (10% of tuition) = ₦25,500 off. *Fill in the bill* puts the result in *Fees after discount* and *Discount given* (the whole discount, so the breakdown PDF and messages show it).
 * The **fees breakdown PDF** follows the school's Word fee schedule: serif title, shaded table with borders, summary with the balance due, notes and account details (fonts Carlito and Caladea in `app/public/fonts`, metric-compatible with Calibri and Cambria, SIL OFL).
 * Each family also has **Remind** (WhatsApp reminder from the library), **Breakdown** (fees breakdown PDF, download or send), **History** (notes, promises to pay, every message sent) and **Bill & contacts**.
+
+### Parent credit score
+
+Measures such as **withholding privileges** or a **fee drive** are for serious and persistent fee defaults, never for a small balance or a one-off delay from a family that has always paid. Every family that owes shows a **★ score** (0–100) in the lists, and a banner at the top of the family with what staff should do. The **★ Credit score** tab explains it:
+
+| Part | Points | What it looks at |
+| --- | --- | --- |
+| Payment history | 40 | Earlier terms: paid in full on time, paid late, part-paid, mostly unpaid. Terms in the app, plus the **record before the app** the bursar enters (from the old ledgers). No record yet: benefit of the doubt (28). |
+| This term | 20 | How much of this term's fees is paid so far. |
+| Promises | 15 | Promises to pay (History tab, with a date) kept or broken (3 days' grace). |
+| Last term's debt | 25 | How much of last term's outstanding is still unpaid. |
+
+**80+ Excellent** (a trusted payer; needs at least two terms on record) · **65–79 Good** · **45–64 Fair** · **below 45 Poor**.
+
+* Excellent / Good: reminders and payment plans only. Fair: a call or meeting first, then a final notice.
+* Withholding privileges or a fee drive is **within policy only** when the score is Poor **and** the balance is 25% or more of the fees **and** there is a pattern (last term's fees unpaid, a broken promise or an earlier term not paid). Those families are listed under **⚠ Serious default**.
+* **Record an action** logs reminders, calls, payment plans, final notices and serious measures with the score at the time. An action outside the policy is refused unless a **super admin** writes the reason (checked in the database too); the log can only be deleted by a super admin.
+* Set each term's **last day** (Admin → Terms) so the app can tell *on time* from *late*.
 
 ### Payments sent on WhatsApp
 
@@ -89,7 +108,8 @@ app/                       React + Vite single-page app (static hosting)
   src/lib/grading.js       grading scheme, totals, positions, class average (unit-tested)
   src/lib/docx.js          fills a template in the browser (JSZip)
   src/lib/pdf.js           PDFs on the letterhead: letters, fees breakdowns, result sheets, lists (pdfmake)
-  src/lib/fees.js          fee arithmetic: bill, last-term outstanding, 60% rule, follow-up order (unit-tested)
+  src/lib/fees.js          fee arithmetic: bill, discounts (schedule + extra), last-term outstanding, 60% rule, follow-up order (unit-tested)
+  src/lib/credit.js        parent credit score and which actions it allows (unit-tested)
   src/lib/messages.js      message templates and placeholders (unit-tested)
   src/lib/photo.js         passport crop
 supabase/migrations/       schema, row-level security, reference data

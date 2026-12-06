@@ -66,6 +66,34 @@ export function scheduleDiscount(lines) {
   return { children: n, amount, reason };
 }
 
+/**
+ * An extra discount given on top of the fee schedule's, worked out from the family's total tuition
+ * (every child's tuition added up, before any discount), plus an optional fixed amount.
+ * @param lines  familyBill().lines
+ * @param extra  { pct, amount } - e.g. { pct: 10 } is 10% of total tuition
+ */
+export function extraDiscount(lines, { pct = 0, amount = 0 } = {}) {
+  const tuition = money(lines.reduce((a, l) => a + num(l.tuition), 0));
+  const p = Math.min(100, Math.max(0, num(pct)));
+  const fromPct = money(Math.round((tuition * p) / 100));
+  const fixed = Math.max(0, money(amount));
+  return { tuition, pct: p, fromPct, fixed, amount: money(fromPct + fixed) };
+}
+
+/**
+ * The whole discount and the fees after it, from the class lists:
+ *   scheduled fees - fee schedule discount (3rd / 4th / 5th child) - extra discount
+ * Returns null while a class has no rate for the term.
+ */
+export function discountedBill(lines, extra = {}) {
+  if (!lines.length || lines.some((l) => l.fee === null || l.fee === undefined)) return null;
+  const scheduled = money(lines.reduce((a, l) => a + num(l.fee), 0));
+  const schedule = scheduleDiscount(lines);
+  const ex = extraDiscount(lines, extra);
+  const discount = Math.min(scheduled, money(schedule.amount + ex.amount));
+  return { scheduled, schedule, extra: ex, discount, feesAfterDiscount: money(scheduled - discount) };
+}
+
 /** Who to chase first: last term's money, then families far below 60%, then the rest. */
 export function followUpOrder(rows, today = new Date()) {
   const score = (r) => {

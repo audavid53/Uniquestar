@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { supabase, fullName, waLink } from '../supabase.js';
-import { RESUME_PCT, ago, followUpOrder, scheduleDiscount } from '../lib/fees.js';
+import { RESUME_PCT, ago, discountedBill, followUpOrder } from '../lib/fees.js';
 import { PURPOSES, familyVars, forRecipient, itemLabel, naira, recipients, renderTemplate, titleCase } from '../lib/messages.js';
 import { billFor, childrenOf, feesTermId, loadSettings, termWord, useFinance, wa } from '../lib/financeData.js';
 import { blobToBase64, feesBreakdownPdf, makePdf } from '../lib/pdf.js';
@@ -8,9 +8,10 @@ import { saveBlob } from '../lib/docx.js';
 import ConfirmPayment from '../components/ConfirmPayment.jsx';
 import { CatchUpButton, ReceiptUpload } from '../components/WhatsAppCatchUp.jsx';
 import SplitEditor, { splitOf, splitProblem } from '../components/SplitEditor.jsx';
+import CreditPanel, { CreditBanner, CreditChip } from '../components/CreditPanel.jsx';
 
 const VIEWS = [
-  ['follow', 'Follow up'], ['lastterm', 'Owe last term'], ['below', `Below ${RESUME_PCT}%`],
+  ['follow', 'Follow up'], ['lastterm', 'Owe last term'], ['below', `Below ${RESUME_PCT}%`], ['serious', '⚠ Serious default'],
   ['owing', 'Owing'], ['paid', 'Paid'], ['all', 'All'], ['whatsapp', '📥 WhatsApp payments'],
 ];
 
@@ -33,6 +34,7 @@ export default function Finance({ ctx }) {
     follow: null,
     lastterm: (r) => Number(r.outstanding_left) > 0,
     below: (r) => Number(r.balance) > 0 && Number(r.pct_paid) < RESUME_PCT,
+    serious: (r) => Number(r.balance) > 0 && !!data?.credit[r.family_id]?.severeAllowed,
     owing: (r) => Number(r.balance) > 0,
     paid: (r) => Number(r.balance) <= 0,
     all: () => true,
@@ -41,6 +43,7 @@ export default function Finance({ ctx }) {
     if (!data || view === 'whatsapp') return [];
     const base = view === 'follow' ? followUpOrder(data.rows) : data.rows.filter(filters[view]);
     if (view === 'lastterm') base.sort((a, b) => b.outstanding_left - a.outstanding_left);
+    if (view === 'serious') base.sort((a, b) => data.credit[a.family_id].score - data.credit[b.family_id].score);
     if (!q) return base;
     const needle = q.toLowerCase();
     return base.filter((r) => `${r.surname} ${(data.kids[r.family_id] || []).map(fullName).join(' ')}`.toLowerCase().includes(needle));
@@ -115,6 +118,7 @@ export default function Finance({ ctx }) {
       {view === 'whatsapp' ? <Claims ctx={ctx} data={data} onChanged={reload} /> : (
         <>
           <input className="search" type="search" placeholder="🔍  Search a parent or child" value={q} onChange={(e) => setQ(e.target.value)} />
+          {view === 'serious' && <p className="hello">The only families for whom withholding privileges or a fee drive may be considered: a Poor credit score, a serious balance and a pattern of default. Everyone else gets reminders, a call or a payment plan.</p>}
           {view === 'follow' && <p className="hello">Who to chase first: families who still owe {prevWord.toLowerCase()}, then those below {RESUME_PCT}%. Families who promised a date or were reminded in the last 3 days move down.</p>}
           <div className="card">
             {shown.length === 0 && <div className="empty">Nobody here.</div>}
@@ -143,6 +147,8 @@ function FamilyRow({ r, data, onOpen, prevWord }) {
   if (r.promised_on) bits.push(<span key="p" className="tag">Promised {new Date(r.promised_on).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>);
   if (r.last_reminded_at) bits.push(<span key="r" className="tag">Reminded {ago(r.last_reminded_at)}</span>);
   if (Number(r.claims_waiting)) bits.push(<span key="c" className="tag warn">Payment to check</span>);
+  const credit = data.credit[r.family_id];
+  if (credit && Number(r.balance) > 0) bits.unshift(<CreditChip key="s" credit={credit} long />);
   return (
     <div className="row" onClick={onOpen}>
       <span className={`dot ${r.balance <= 0 ? 'ok' : r.pct_paid >= RESUME_PCT ? 'warn' : 'bad'}`} />
@@ -288,9 +294,10 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
         </div>
       )}
       <p className="hello" style={{ margin: '0 0 6px' }}>{kids.map((k) => `${fullName(k)} (${k.classes?.name})`).join(' · ')}</p>
+      {calc.balance > 0 && tab !== 'credit' && <CreditBanner credit={data.credit[row.family_id]} balance={calc.balance} onOpen={() => setTab('credit')} />}
 
       <div className="pills">
-        {[['pay', '💳 Payment'], ['remind', '💬 Remind'], ['breakdown', '📄 Breakdown'], ['history', '🕑 History'], ['bill', '✏️ Bill & contacts']].map(([k, l]) => (
+        {[['pay', '💳 Payment'], ['remind', '💬 Remind'], ['breakdown', '📄 Breakdown'], ['credit', '★ Credit score'], ['history', '🕑 History'], ['bill', '✏️ Bill & contacts']].map(([k, l]) => (
           <button key={k} className={`pill ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}</button>
         ))}
       </div>
@@ -354,6 +361,7 @@ function Family({ ctx, data, settings, row, onClose, onChanged }) {
       )}
       {tab === 'remind' && <Reminder ctx={ctx} data={data} settings={settings} row={row} family={family} calc={calc} onSent={loadMore} />}
       {tab === 'breakdown' && <Breakdown ctx={ctx} data={data} settings={settings} row={row} family={family} calc={calc} onSent={loadMore} />}
+      {tab === 'credit' && <CreditPanel ctx={ctx} row={row} credit={data.credit[row.family_id]} prior={data.creditInputs.priors.find((p) => p.family_id === row.family_id)} onChanged={onChanged} />}
       {tab === 'history' && <History ctx={ctx} row={row} history={history} onAdded={() => { loadMore(); onChanged(); }} />}
       {tab === 'bill' && <BillAndContacts ctx={ctx} data={data} row={row} family={family} onChanged={onChanged} />}
 
@@ -633,13 +641,21 @@ const KIND = { reminder: 'Reminder', campaign: 'Message', document: 'Document', 
 function BillAndContacts({ ctx, data, row, family, onChanged }) {
   const { notify } = ctx;
   const calc = billFor(data, row);
-  const auto = scheduleDiscount(calc.lines);
-  const autoFees = calc.ratesKnown ? Math.max(0, calc.lines.reduce((a, l) => a + Number(l.fee || 0), 0) - auto.amount) : null;
-  const [bill, setBill] = useState({ fees_after_discount: row.fees_after_discount, discount: row.discount, brought_forward: row.brought_forward });
+  const [bill, setBill] = useState({
+    fees_after_discount: row.fees_after_discount, discount: row.discount, brought_forward: row.brought_forward,
+    extra_discount_pct: Number(row.extra_discount_pct) || '', extra_discount_amount: Number(row.extra_discount_amount) || '', extra_discount_reason: row.extra_discount_reason || '',
+  });
+  const auto = discountedBill(calc.lines, { pct: bill.extra_discount_pct, amount: bill.extra_discount_amount });
+  const outOfStep = auto && (Number(bill.discount) !== auto.discount || Number(bill.fees_after_discount) !== auto.feesAfterDiscount);
   const [fam, setFam] = useState({ mother_phone: family.mother_phone || '', father_phone: family.father_phone || '', mother_name: family.mother_name || '', father_name: family.father_name || '' });
   async function saveBill() {
+    const extra = Number(bill.extra_discount_pct) > 0 || Number(bill.extra_discount_amount) > 0;
+    if (extra && !bill.extra_discount_reason.trim()) return notify('Write the reason for the extra discount.');
+    if (outOfStep && !window.confirm(`The bill does not match the class lists and discounts (${naira(auto.feesAfterDiscount)} after ${naira(auto.discount)} discount). Save it as typed?`)) return;
     const { error } = await supabase.from('fee_bills').update({
       fees_after_discount: Number(bill.fees_after_discount) || 0, discount: Number(bill.discount) || 0, brought_forward: Number(bill.brought_forward) || 0,
+      extra_discount_pct: Math.min(100, Number(bill.extra_discount_pct) || 0), extra_discount_amount: Number(bill.extra_discount_amount) || 0,
+      extra_discount_reason: extra ? bill.extra_discount_reason.trim() : null,
     }).eq('family_id', row.family_id).eq('term_id', row.term_id);
     if (error) return notify(error.message);
     notify('Bill saved ✓'); onChanged();
@@ -664,19 +680,32 @@ function BillAndContacts({ ctx, data, row, family, onChanged }) {
       <button className="btn btn-soft" onClick={saveFamily}>Save contacts</button>
       <div className="section-title">Bill for this term</div>
       <div className="card pad" style={{ marginBottom: 12 }}>
-        <div>Number of children: <b>{auto.children}</b> <span className="muted">(from the class lists)</span></div>
-        {calc.lines.map((l) => <div key={l.label} className="muted" style={{ fontSize: 13 }}>{l.label}: {l.name || ''} ({l.className}) — {l.fee === null ? 'no rate set' : naira(l.fee)}</div>)}
-        <div style={{ marginTop: 6 }}>Fee schedule discount: <b>{naira(auto.amount)}</b>{auto.reason && <span className="muted"> · {auto.reason}</span>}</div>
-        {autoFees !== null && (Number(bill.discount) !== auto.amount || Number(bill.fees_after_discount) !== autoFees) && (
-          <button className="btn btn-soft" style={{ marginTop: 8 }} onClick={() => setBill({ ...bill, discount: auto.amount, fees_after_discount: autoFees })}>
-            Fill in from the class lists ({naira(autoFees)} after discount)
+        <div>Number of children: <b>{calc.lines.length}</b> <span className="muted">(from the class lists)</span></div>
+        {calc.lines.map((l) => <div key={l.label} className="muted" style={{ fontSize: 13 }}>{l.label}: {l.name || ''} ({l.className}) — {l.fee === null ? 'no rate set' : `${naira(l.fee)} · tuition ${naira(l.tuition)}`}</div>)}
+        {auto ? (
+          <table className="mini-table" style={{ marginTop: 8 }}><tbody>
+            <tr><td>Fees for all the children</td><td style={{ width: 'auto' }}>{naira(auto.scheduled)}</td></tr>
+            <tr><td>Fee schedule discount{auto.schedule.reason && <div className="muted" style={{ fontSize: 12 }}>{auto.schedule.reason}</div>}</td><td style={{ width: 'auto' }}>{auto.schedule.amount ? `-${naira(auto.schedule.amount)}` : '–'}</td></tr>
+            <tr><td>Extra discount{auto.extra.amount > 0 && <div className="muted" style={{ fontSize: 12 }}>{[auto.extra.pct && `${auto.extra.pct}% of total tuition ${naira(auto.extra.tuition)} = ${naira(auto.extra.fromPct)}`, auto.extra.fixed && `${naira(auto.extra.fixed)} fixed`].filter(Boolean).join(' + ')}</div>}</td>
+              <td style={{ width: 'auto' }}>{auto.extra.amount ? `-${naira(auto.extra.amount)}` : '–'}</td></tr>
+            <tr><td><b>Fees after discount</b></td><td style={{ width: 'auto' }}><b>{naira(auto.feesAfterDiscount)}</b></td></tr>
+          </tbody></table>
+        ) : <p className="note" style={{ textAlign: 'left' }}>Set the fee rates for every class to fill the bill in automatically.</p>}
+        <div className="section-title" style={{ marginTop: 14 }}>Extra discount (on top of the above)</div>
+        <div className="two">
+          <label className="field"><span>% of total tuition</span><input inputMode="decimal" value={bill.extra_discount_pct} placeholder="e.g. 10" onChange={(e) => setBill({ ...bill, extra_discount_pct: e.target.value.replace(/[^\d.]/g, '') })} /></label>
+          <label className="field"><span>and/or a fixed ₦ amount</span><input inputMode="numeric" value={bill.extra_discount_amount} placeholder="e.g. 5000" onChange={(e) => setBill({ ...bill, extra_discount_amount: e.target.value.replace(/[^\d]/g, '') })} /></label>
+        </div>
+        <label className="field"><span>Reason for the extra discount</span><input value={bill.extra_discount_reason} placeholder="e.g. Staff child, scholarship, approved by the proprietress" onChange={(e) => setBill({ ...bill, extra_discount_reason: e.target.value })} /></label>
+        {outOfStep && (
+          <button className="btn btn-soft" onClick={() => setBill({ ...bill, discount: auto.discount, fees_after_discount: auto.feesAfterDiscount })}>
+            Fill in the bill below ({naira(auto.feesAfterDiscount)} after {naira(auto.discount)} discount)
           </button>
         )}
-        {autoFees === null && <p className="note" style={{ textAlign: 'left' }}>Set the fee rates for every class to fill the bill in automatically.</p>}
       </div>
       <label className="field"><span>Fees after discount</span><input inputMode="numeric" value={bill.fees_after_discount} onChange={(e) => setBill({ ...bill, fees_after_discount: e.target.value })} /></label>
       <div className="two">
-        <label className="field"><span>Discount given</span><input inputMode="numeric" value={bill.discount} onChange={(e) => setBill({ ...bill, discount: e.target.value })} /></label>
+        <label className="field"><span>Discount given (all of it)</span><input inputMode="numeric" value={bill.discount} onChange={(e) => setBill({ ...bill, discount: e.target.value })} /></label>
         <label className="field"><span>Owed from last term</span><input inputMode="numeric" value={bill.brought_forward} onChange={(e) => setBill({ ...bill, brought_forward: e.target.value })} /></label>
       </div>
       <button className="btn btn-soft" onClick={saveBill}>Save bill</button>
