@@ -27,8 +27,16 @@ export function invalidField(boxes) {
 /**
  * The row to send for one child's boxes. Nothing at all means "remove the row".
  * A box marked absent is sent empty: absent lists it, and it prints as "-".
+ * A child who does not offer the subject is sent with no marks and not_offered (left off the sheet).
+ * not_offered is only sent once the toggle has been used (true, or false after undoing it).
  */
 export function toRow(boxes, { studentId, termId, subjectId, userId }) {
+  if (boxes?.not_offered) {
+    return {
+      student_id: studentId, term_id: termId, subject_id: subjectId, ca1: null, ca2: null, exam: null, absent: [],
+      ca_grade: null, exam_grade: null, note: null, not_offered: true, updated_by: userId,
+    };
+  }
   const absent = [...new Set(boxes?.absent || [])];
   const mark = (k) => (absent.includes(k) ? null : num(boxes?.[k]));
   const letter = (k) => (absent.includes(k === 'ca_grade' ? 'ca' : 'exam') ? null : boxes?.[k] || null);
@@ -43,17 +51,19 @@ export function toRow(boxes, { studentId, termId, subjectId, userId }) {
     ca_grade: letter('ca_grade'),
     exam_grade: letter('exam_grade'),
     note: String(boxes?.note || '').trim() || null,
+    ...(boxes?.not_offered === false ? { not_offered: false } : {}),
     updated_by: userId,
   };
 }
 
 export const isEmptyRow = (r) => r.ca1 === null && r.ca2 === null && r.exam === null
-  && !r.absent?.length && !r.ca_grade && !r.exam_grade && !r.note;
+  && !r.absent?.length && !r.ca_grade && !r.exam_grade && !r.note && !r.not_offered;
 
 /** What one stored row shows in the boxes. */
 export const boxesOf = (r) => ({
   ca1: fmt(r.ca1), ca2: fmt(r.ca2), exam: fmt(r.exam),
   absent: r.absent || [], ca_grade: r.ca_grade || '', exam_grade: r.exam_grade || '', note: r.note || '',
+  ...(r.not_offered ? { not_offered: true } : {}),
 });
 
 const pick = (b) => (b ? { absent: b.absent, ca_grade: b.ca_grade, exam_grade: b.exam_grade, note: b.note } : {});
@@ -66,7 +76,14 @@ export function mergeBoxes(serverRows, pendingRows) {
   const out = {};
   for (const r of serverRows || []) out[r.student_id] = boxesOf(r);
   // a mark queued before the pre-nursery fields existed keeps the school's copy of them
-  for (const r of pendingRows || []) out[r.student_id] = { ...out[r.student_id], ...boxesOf(r), ...(r.absent ? {} : pick(out[r.student_id])) };
+  for (const r of pendingRows || []) {
+    const box = { ...out[r.student_id], ...boxesOf(r), ...(r.absent ? {} : pick(out[r.student_id])) };
+    // the phone's copy also decides "not offering"
+    if (r.not_offered === true) box.not_offered = true;
+    else if (r.not_offered === false) box.not_offered = false;
+    else delete box.not_offered;
+    out[r.student_id] = box;
+  }
   return out;
 }
 

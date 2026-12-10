@@ -49,7 +49,7 @@ export default function Scores({ ctx }) {
     if (!subjectId || !students?.length) return;
     const want = `${currentTerm.id}|${subjectId}`;
     latest.current = want;
-    const { data, error } = await supabase.from('scores').select('student_id, ca1, ca2, exam, absent, ca_grade, exam_grade, note')
+    const { data, error } = await supabase.from('scores').select('student_id, ca1, ca2, exam, absent, ca_grade, exam_grade, note, not_offered')
       .eq('term_id', currentTerm.id).eq('subject_id', subjectId).in('student_id', students.map((s) => s.id));
     // A slow answer for a subject or term the teacher has already left must not fill this one's boxes.
     if (latest.current !== want) return;
@@ -73,6 +73,16 @@ export default function Scores({ ctx }) {
     const absent = missed(sc, k) ? sc.absent.filter((x) => x !== k) : [...(sc.absent || []), k];
     const clear = missed(sc, k) ? {} : (letters ? { [k === 'ca' ? 'ca_grade' : 'exam_grade']: '' } : { [k]: '' });
     change(sid, { absent, ...clear });
+    flush();
+  }
+  /** The child does not take this subject: no marks, not on the sheet, not waited for. Tap again to undo. */
+  function toggleOffer(st) {
+    const sc = scores?.[st.id] || {};
+    if (sc.not_offered) { change(st.id, { not_offered: false }); flush(); return; }
+    const name = st.first_name || st.surname;
+    const subject = subjects.find((x) => x.id === subjectId)?.name.toLowerCase();
+    if (hasAnything(sc) && !window.confirm(`${name} does not offer ${subject}? The marks typed for ${name} in it will be removed.`)) return;
+    change(st.id, { ca1: '', ca2: '', exam: '', absent: [], ca_grade: '', exam_grade: '', note: '', not_offered: true });
     flush();
   }
   function change(sid, patch) {
@@ -128,7 +138,7 @@ export default function Scores({ ctx }) {
           <div className="progress"><i className={of && done >= of ? 'ok' : ''} style={{ width: `${of ? (100 * done) / of : 0}%` }} /></div>
         </div>
       </div>
-      {here?.notTaking > 0 && <p className="note" style={{ marginTop: -6 }}>{here.notTaking} {here.notTaking === 1 ? 'child does' : 'children do'} not take this subject (no marks in it).</p>}
+      {here?.notTaking > 0 && <p className="note" style={{ marginTop: -6 }}>{here.notTaking} {here.notTaking === 1 ? 'child does' : 'children do'} not take this subject (marked “does not offer”, or no marks in it in SS).</p>}
       {progress?.unmarked.length > 0 && <p className="note" style={{ marginTop: -6 }}>{progress.unmarked.length} {progress.unmarked.length === 1 ? 'child has' : 'children have'} no marks in any subject, so {progress.unmarked.length === 1 ? 'is' : 'are'} not counted.</p>}
       <SaveStatus waiting={waiting} status={status} offlineLoad={offlineLoad} onRetry={() => { flush(); loadScores(); }} />
       {!scores ? <div className="loading">Loading marks…</div> : (
@@ -136,6 +146,21 @@ export default function Scores({ ctx }) {
         {students.map((st) => {
           const sc = marks[st.id] || {};
           const who = st.first_name || st.surname;
+          const offerToggle = (
+            <button type="button" className="link offer-toggle" onClick={() => toggleOffer(st)}>Does not offer this subject</button>
+          );
+          if (sc.not_offered) {
+            return (
+              <div key={st.id} className="score-card not-offered">
+                <div className="score-top">
+                  <span className="name">{unsent.has(st.id) && <span className="dot warn" title="Not sent yet" />}{fullName(st) || st.surname}</span>
+                  <span className="tag">Not offering</span>
+                </div>
+                <p className="offer-note">Does not offer this subject: no marks needed, and it is left off the result sheet.
+                  {' '}<button type="button" className="link" onClick={() => toggleOffer(st)}>Undo</button></p>
+              </div>
+            );
+          }
           if (letters) {
             return (
               <div key={st.id} className="score-card">
@@ -155,6 +180,7 @@ export default function Scores({ ctx }) {
                 ))}
                 <textarea className="subject-note" rows={2} maxLength={400} placeholder={`Comment on ${who.toLowerCase()} in this subject, e.g. can count from 1 to 10`}
                   value={sc.note || ''} onChange={(e) => change(st.id, { note: e.target.value })} onBlur={() => flush()} aria-label={`Comment for ${who}`} />
+                {offerToggle}
               </div>
             );
           }
@@ -183,12 +209,14 @@ export default function Scores({ ctx }) {
                   );
                 })}
               </div>
+              {offerToggle}
             </div>
           );
         })}
       </div>
       )}
-      <p className="note">{letters ? 'Tap a letter for CA and for the exam, and write a short comment for each child.' : 'A child who missed a CA or the exam: tap Absent under that box. It counts as 0 and shows “-” on the result sheet.'}</p>
+      <p className="note">{letters ? 'Tap a letter for CA and for the exam, and write a short comment for each child: the subject is recorded when every child has both.' : 'A child who missed a CA or the exam: tap Absent under that box. It counts as 0 and shows “-” on the result sheet.'}</p>
+      <p className="note">A child who does not take this subject: tap “Does not offer this subject” under their marks. They are not waited for, and the subject is left off their result sheet.</p>
       <p className="note">Marks are kept on this phone as you type and sent to the school by themselves, even after a lost connection.</p>
       {(() => {
         const i = subjects.findIndex((x) => x.id === subjectId);
@@ -219,7 +247,7 @@ function SaveStatus({ waiting, status, offlineLoad, onRetry }) {
   );
 }
 
-const hasAnything = (b) => !!b && (['ca1', 'ca2', 'exam'].some((k) => n(b[k]) !== null) || !!b.ca_grade || !!b.exam_grade || !!b.note?.trim() || !!b.absent?.length);
+const hasAnything = (b) => !!b && (!!b.not_offered || ['ca1', 'ca2', 'exam'].some((k) => n(b[k]) !== null) || !!b.ca_grade || !!b.exam_grade || !!b.note?.trim() || !!b.absent?.length);
 
 /**
  * For the form teacher (JSS / SS): which subject teachers have recorded their marks this term.

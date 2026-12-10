@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { behaviourDone, classProgress, classStatus, commentDone, examDone, fetchAll, missingData, pageForClass, recordedSubjects } from './classProgress.js';
+import { behaviourDone, classProgress, classStatus, commentDone, examDone, fetchAll, markDone, missingData, pageForClass, recordedSubjects } from './classProgress.js';
 import { TRAITS } from './grading.js';
 
 const rated = Object.fromEntries(TRAITS.map(([k]) => [k, 'A']));
@@ -8,6 +8,8 @@ const sheet = (comment, traits = rated) => ({ comment, traits });
 
 const subjects = [{ id: 'bio', class_id: 'ss1' }, { id: 'chem', class_id: 'ss1' }, { id: 'x', class_id: 'other' }];
 const kids = ['k1', 'k2'];
+const done = { reviewed: true, surname: 'A', first_name: 'B', sex: 'Male', age: '5', reg_no: 'R', photo_path: 'p', family_id: 'f', family: { father_phone: '080' } };
+const kidRows = kids.map((id) => ({ id, ...done }));
 const ex = (student_id, subject_id, extra = { exam: 40 }) => ({ student_id, subject_id, ...extra });
 const ss1 = { id: 'ss1', section: 'ss' };
 const jss1 = { id: 'ss1', section: 'jss' };
@@ -22,27 +24,27 @@ test('an exam is done with a mark, a letter or "absent"; a CA alone is not', () 
 
 test('class teacher: scores first, then comments, then done', () => {
   const a = { cls: jss1, full: true, subjectIds: null };
-  assert.equal(classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k2', 'bio'), ex('k1', 'chem')], {}).label, 'Scores 1/2');
+  assert.equal(classProgress(a, kidRows, subjects, [ex('k1', 'bio'), ex('k2', 'bio'), ex('k1', 'chem')], {}).label, 'Scores 1/2');
   const all = [ex('k1', 'bio'), ex('k2', 'bio'), ex('k1', 'chem'), ex('k2', 'chem')];
-  const p = classProgress(a, kids, subjects, all, { k1: sheet('Good'), k2: sheet('Good', {}) });
+  const p = classProgress(a, kidRows, subjects, all, { k1: sheet('Good'), k2: sheet('Good', {}) });
   assert.equal(p.label, 'Comments 1/2'); // k2 has no behaviour ratings
   assert.equal(p.done, false);
-  const d = classProgress(a, kids, subjects, all, { k1: sheet('Good'), k2: sheet('Fine') });
+  const d = classProgress(a, kidRows, subjects, all, { k1: sheet('Good'), k2: sheet('Fine') });
   assert.equal(d.label, 'Results done');
   assert.equal(d.done, true);
 });
 
 test('subject teacher: done when their subjects have every exam mark', () => {
   const a = { cls: jss1, full: false, subjectIds: ['bio'] };
-  assert.equal(classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k1', 'chem'), ex('k2', 'chem')], {}).label, 'Scores 0/1');
-  const p = classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k2', 'bio')], {});
+  assert.equal(classProgress(a, kidRows, subjects, [ex('k1', 'bio'), ex('k1', 'chem'), ex('k2', 'chem')], {}).label, 'Scores 0/1');
+  const p = classProgress(a, kidRows, subjects, [ex('k1', 'bio'), ex('k2', 'bio')], {});
   assert.equal(p.label, 'Scores done');
   assert.equal(p.done, true);
 });
 
 test('marks from other classes are ignored', () => {
   const a = { cls: jss1, full: false, subjectIds: ['bio'] };
-  assert.equal(classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k2', 'chem'), ex('zz', 'bio')], {}).label, 'Scores 0/1');
+  assert.equal(classProgress(a, kidRows, subjects, [ex('k1', 'bio'), ex('k2', 'chem'), ex('zz', 'bio')], {}).label, 'Scores 0/1');
 });
 
 test('an empty class is never "done"', () => {
@@ -154,6 +156,46 @@ test('fetchAll reads every page', async () => {
 
 test('SS class in the dock: an elective with its own few takers counts as recorded', () => {
   const a = { cls: ss1, full: false, subjectIds: ['bio', 'chem'] };
-  const p = classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k2', 'bio'), ex('k2', 'chem')], {});
+  const p = classProgress(a, kidRows, subjects, [ex('k1', 'bio'), ex('k2', 'bio'), ex('k2', 'chem')], {});
   assert.equal(p.label, 'Scores done');
+});
+
+test('class list: "Results done" only when all three steps are done; the label names the first step left', () => {
+  const a = { cls: jss1, full: true, subjectIds: null };
+  const all = [ex('k1', 'bio'), ex('k2', 'bio'), ex('k1', 'chem'), ex('k2', 'chem')];
+  const sheets = { k1: sheet('Good'), k2: sheet('Fine') };
+  assert.equal(classProgress(a, kidRows, subjects, all, sheets).label, 'Results done');
+  // a missing photo keeps it open, whatever the other steps say
+  const noPhoto = [{ ...kidRows[0], photo_path: null }, kidRows[1]];
+  const p = classProgress(a, noPhoto, subjects, all, sheets);
+  assert.equal(p.done, false);
+  assert.equal(p.label, 'Children 1/2');
+  assert.deepEqual(p.steps, [false, true, true]);
+  // a missing comment, too
+  const q = classProgress(a, kidRows, subjects, all, { k1: sheet('Good') });
+  assert.equal(q.label, 'Comments 1/2');
+  assert.equal(q.done, false);
+});
+
+test('not offering: the child is not waited for in that subject', () => {
+  const subs = [{ id: 'm' }, { id: 'f' }];
+  const rows = [ex('k1', 'm'), ex('k2', 'm'), ex('k1', 'f'), { student_id: 'k2', subject_id: 'f', not_offered: true }];
+  const r = recordedSubjects({ kids: ['k1', 'k2'], subjects: subs, rows });
+  assert.deepEqual(r.perSubject.map((s) => [s.done, s.of, s.complete, s.notTaking]), [[2, 2, true, 0], [1, 1, true, 1]]);
+  assert.equal(r.hasAll('k2'), true);
+  // nobody offers it: nothing to wait for
+  const none = recordedSubjects({ kids: ['k1'], subjects: subs, rows: [ex('k1', 'm'), { student_id: 'k1', subject_id: 'f', not_offered: true }] });
+  assert.equal(none.perSubject[1].complete, true);
+});
+
+test('Pre-Nursery: a subject needs the exam letter and the subject comment', () => {
+  assert.equal(markDone({ exam_grade: 'A' }, true), false);
+  assert.equal(markDone({ exam_grade: 'A', note: 'Can count to 10' }, true), true);
+  assert.equal(markDone({ absent: ['exam'], note: 'Was ill' }, true), true);
+  assert.equal(markDone({ exam: 40 }), true);
+  const pre = { id: 'pn', section: 'pre_nursery', template_key: 'pre_nursery' };
+  const kidsS = [{ id: 'k1', ...done }];
+  const st = classStatus({ cls: pre, full: true, kids: kidsS, mine: [{ id: 'lang' }], rows: [{ student_id: 'k1', subject_id: 'lang', exam_grade: 'B' }], sheets: { k1: sheet('Good') } });
+  assert.equal(st.scoresDone, false);
+  assert.equal(st.allDone, false);
 });

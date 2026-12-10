@@ -65,3 +65,18 @@ test('a mark queued before the new fields existed keeps the school copy of them'
   const pending = [{ student_id: 'a', ca1: 12, ca2: 5, exam: null }];
   assert.deepEqual(mergeBoxes(server, pending).a.absent, ['exam']);
 });
+
+test('not offering: the row is sent with no marks; undoing it sends not_offered false', async () => {
+  const { toRow, isEmptyRow, mergeBoxes } = await import('./scoreDrafts.js');
+  const ids2 = { studentId: 's1', termId: 't1', subjectId: 'b1', userId: 'u1' };
+  const off = toRow({ ca1: '12', exam: '40', not_offered: true }, ids2);
+  assert.equal(off.not_offered, true);
+  assert.equal(off.ca1, null);
+  assert.equal(off.exam, null);
+  assert.equal(isEmptyRow(off), false);
+  assert.equal(toRow({ ca1: '12', not_offered: false }, ids2).not_offered, false);
+  // typing marks normally never sends the field
+  assert.equal('not_offered' in toRow({ ca1: '12' }, ids2), false);
+  assert.equal(mergeBoxes([{ student_id: 's1', not_offered: true }], []).s1.not_offered, true);
+  assert.equal(mergeBoxes([{ student_id: 's1', not_offered: true }], [{ student_id: 's1', ca1: 5, not_offered: false, absent: [] }]).s1.not_offered, false);
+});

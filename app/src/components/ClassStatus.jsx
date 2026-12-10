@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../supabase.js';
 import { classStatus, fetchAll } from '../lib/classProgress.js';
 
-const KID_FIELDS = 'id, reviewed, surname, first_name, other_names, sex, age, date_of_birth, reg_no, photo_path, family_id, family:families(father_phone, mother_phone)';
+export const SCORE_FIELDS = 'id, student_id, subject_id, exam, exam_grade, absent, note, not_offered';
+export const KID_FIELDS = 'id, reviewed, surname, first_name, other_names, sex, age, date_of_birth, reg_no, photo_path, family_id, family:families(father_phone, mother_phone)';
 
 /** The class's rows for this term: children, score rows and (class teacher) comments. */
 export function useClassRows(ctx) {
@@ -13,7 +14,7 @@ export function useClassRows(ctx) {
     if (error) return notify(error.message);
     const ids = kids.map((k) => k.id);
     const [sc, sh] = ids.length ? await Promise.all([
-      fetchAll(() => supabase.from('scores').select('id, student_id, subject_id, exam, exam_grade, absent')
+      fetchAll(() => supabase.from('scores').select(SCORE_FIELDS)
         .eq('term_id', currentTerm.id).in('student_id', ids).order('id')),
       full ? fetchAll(() => supabase.from('result_sheets').select('id, student_id, comment, traits')
         .eq('term_id', currentTerm.id).in('student_id', ids).order('id')) : { data: [] },
