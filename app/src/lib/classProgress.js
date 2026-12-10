@@ -193,6 +193,8 @@ export function classStatus({ cls, full, kids, mine, classSubjects = mine.length
     written: writtenAll,
     ready,
     marksMissing: rec.assessed.filter((k) => !rec.hasAll(k)).length,
+    // children whose result is ready to print (and, for a class teacher, to send)
+    readyIds: rec.assessed.filter((k) => rec.hasAll(k) && (!full || (written(k) && details(k)))),
     stages,
   };
 }

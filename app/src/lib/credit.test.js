@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionAllowed, creditScore, currentTermValue, guidance, promiseStatus, scoreAll, sortTerms, stageOn, termOutcome } from './credit.js';
+import { WEIGHTS, actionAllowed, creditScore, currentTermValue, guidance, scoreAll, sortTerms, stageOn, termOutcome } from './credit.js';
 import { creditNote, familyVars, paymentVars, renderTemplate } from './messages.js';
 import { familyBill } from './fees.js';
 
@@ -47,10 +47,13 @@ test('this term: paying earlier always scores more', () => {
 test('this term, not yet paid in full: every payment raises the score at once', () => {
   const v = (pct, today) => currentTermValue(row({ paid: pct * 1000, balance: 100000 - pct * 1000, pct_paid: pct }), [], second, new Date(today)).value;
   assert.ok(v(60, '2026-12-10') > v(0, '2026-12-10'));
-  assert.equal(v(0, '2026-12-10'), 0.3);
-  assert.equal(Math.round(v(60, '2026-12-10') * 100), 72);
-  // the same 60% is worth less once resumption has passed
+  // before resumption nobody is late yet
+  assert.equal(v(0, '2026-12-10'), 0.7);
+  assert.equal(Math.round(v(60, '2026-12-10') * 100), 88);
+  // the same 60% is worth less once resumption has passed, and less again later in the term
   assert.ok(v(60, '2027-01-20') < v(60, '2026-12-10'));
+  assert.ok(v(60, '2027-03-01') < v(60, '2027-01-20'));
+  assert.ok(v(0, '2027-01-20') < v(0, '2026-12-10'));
   assert.match(currentTermValue(row({ paid: 60000, pct_paid: 60 }), [], second, holiday).reason, /before resumption \(6 Jan\) scores highest, with bonus points/);
 });
 
@@ -80,13 +83,17 @@ test('paid last term and this term before resumption: Excellent with bonus point
   assert.equal(c.band.key, 'excellent');
 });
 
-test('a family with no record gets the benefit of the doubt, then the score follows payments', () => {
+test('the score is only about when fees are paid: history, this term and the early bonus', () => {
+  assert.deepEqual(WEIGHTS, { history: 50, term: 50 });
   const none = creditScore({ current: row(), term: second, today: holiday });
-  assert.equal(none.parts[0].points, 28);
-  assert.equal(none.score, 74); // 28 + 6 + 15 + 25
+  assert.deepEqual(none.parts.map((p) => p.key), ['history', 'term', 'bonus']);
+  assert.equal(none.parts[0].points, 35);
+  assert.equal(none.score, 70); // 35 + 35: nobody is late before resumption
   assert.equal(none.band.key, 'good');
+  // after resumption, still unpaid: the score drops
+  assert.equal(creditScore({ current: row(), term: second, today: new Date('2027-01-20') }).band.key, 'fair');
   const paid = creditScore({ ...paidAll('2026-12-15'), term: second, today: holiday });
-  assert.equal(paid.score, 93); // 28 + 20 + 15 + 25 + 5
+  assert.equal(paid.score, 90); // 35 + 50 + 5
   assert.equal(paid.band.key, 'good'); // one term on record: Excellent needs two
   assert.equal(paid.capped, true);
 });
@@ -104,14 +111,6 @@ test('serious and persistent default needs Poor, a big balance and two signs', (
   assert.equal(after.severeAllowed, true);
   assert.deepEqual(after.persistent, ["last term's fees still unpaid", 'below 60% after resumption']);
   assert.equal(actionAllowed('fee_drive', after), true);
-});
-
-test('promises are kept, broken or not yet due', () => {
-  const p = { created_at: '2026-11-01', promised_on: '2026-11-20', promised_amount: 50000 };
-  assert.equal(promiseStatus(p, [{ amount: 50000, paid_on: '2026-11-22' }], { today: holiday }), 'kept');
-  assert.equal(promiseStatus(p, [{ amount: 20000, paid_on: '2026-11-10' }], { today: holiday }), 'broken');
-  assert.equal(promiseStatus(p, [], { today: new Date('2026-11-21') }), 'pending');
-  assert.equal(promiseStatus({ note: 'no date' }, [], { today: holiday }), null);
 });
 
 test('scoreAll starts from the credit start term and reads 1st term from what is still owed', () => {
@@ -154,4 +153,26 @@ test('messages mention the credit score gently', () => {
   const after = familyBill({ bill: { fees_after_discount: 100000 }, paid: 60000 });
   const pv = paymentVars({ child_word: 'child' }, { amount: 60000, after, before, paidOn: '2026-12-12', resumption: r });
   assert.match(pv.credit_note, /^Completing your payment before resumption on Wednesday, 6 January 2027 .* your ward will be given more grace\.$/);
+});
+
+test('results message: credit intro once, thanks without the score, nudge by date', async () => {
+  const { resultCreditVars, renderTemplate, randomPause } = await import('./messages.js');
+  const good = { score: 90, bonus: 5, band: { key: 'excellent' } };
+  const feesTerm = { first_test_on: '2027-02-01', exams_on: '2027-03-20' };
+  const before = resultCreditVars({ credit: good, balance: 0, feesTerm, resumption: '2027-01-10', termName: 'Second Term', today: new Date('2026-12-15') });
+  assert.match(before.credit_thanks, /paying your fees before resumption.*good credit score/);
+  assert.doesNotMatch(Object.values(before).join(' '), /90/);
+  assert.match(before.credit_intro, /grace during fee drives/);
+  assert.equal(before.credit_nudge, ''); // paid in full
+  const owing = resultCreditVars({ credit: { score: 60, bonus: 0, band: { key: 'fair' } }, balance: 5000, feesTerm, resumption: '2027-01-10', termName: 'Second Term', today: new Date('2026-12-15') });
+  assert.equal(owing.credit_thanks, '');
+  assert.match(owing.credit_nudge, /^Second Term fees: paying in full before resumption on .*January.* will keep your credit score high\.$/);
+  const later = resultCreditVars({ credit: null, balance: 5000, feesTerm: {}, resumption: '2027-01-10', today: new Date('2027-04-01') });
+  assert.match(later.credit_nudge, /as soon as possible/);
+  // the second child's message in the same family carries none of it, and the empty lines collapse
+  const none = resultCreditVars({ credit: good, balance: 0, first: false });
+  const text = renderTemplate('Hi.\n\n{{credit_thanks}}\n\n{{credit_intro}}\n\n{{credit_nudge}}\n\nThanks.', none);
+  assert.equal(text, 'Hi.\n\nThanks.');
+  assert.equal(randomPause(10, 20, () => 0), 10000);
+  assert.equal(randomPause(10, 20, () => 0.5), 15000);
 });

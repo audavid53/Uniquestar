@@ -14,24 +14,26 @@
 //   after the term ended     0.40
 //   not paid in full         0.30 x the share that was paid
 //
-// The score (0-100) is made of these parts, each shown to staff with the reason behind it:
+// The score (0-100) depends only on WHEN fees are paid, against the term's dates. Each part is shown
+// to staff with the reason behind it:
 //
-//   Payment history   40  earlier terms since the start term, by when they were paid
-//   This term         20  paid in full: by when; otherwise how much is paid and the best stage
-//                         still within reach (paying early raises it straight away)
-//   Promises          15  promised payments (from follow-up notes) kept or broken
-//   Last term's debt  25  how much of last term's outstanding is still unpaid
+//   Payment history   50  earlier terms since the start term, by when they were paid in full
+//   This term         50  paid in full: by when. Not yet: before resumption nobody is late (70%, rising
+//                         with each payment); after resumption the best stage still within reach,
+//                         times how much is paid, so paying early raises it straight away
 //   Early bonus      +10  5 points for each term paid in full before resumption (at most 10)
+//
+// Promises to pay are kept as follow-up notes for the office; they do not change the score.
 //
 //   80+ Excellent · 65-79 Good · 45-64 Fair · below 45 Poor  (capped at 100)
 //   Excellent needs at least two terms on record (the term being collected counts once paid).
 //
 // Withholding privileges or a fee drive is within policy only for a Poor score AND a serious balance
 // (a quarter or more of what is due) AND a pattern: at least two of last term's debt still unpaid,
-// a broken promise, below 60% after resumption, two or more earlier terms not paid in full.
+// below 60% after resumption, two or more earlier terms not paid in full.
 // Anything else needs a super admin's written reason.
 
-export const WEIGHTS = { history: 40, term: 20, promises: 15, debt: 25 };
+export const WEIGHTS = { history: 50, term: 50 };
 export const BONUS_PER_TERM = 5;
 export const BONUS_MAX = 10;
 export const BANDS = [
@@ -61,7 +63,10 @@ export const STAGES = {
 /** What the bursar can record for a term whose payments are not in the app. */
 export const RECORD_STAGES = ['before_resumption', 'before_test', 'before_exam', 'after_exam', 'late', 'not_cleared'];
 export const NEUTRAL_HISTORY = 0.7; // no earlier term on record: the benefit of the doubt
-export const PROMISE_GRACE_DAYS = 3;
+/** Before resumption nobody is late: the term part starts here and rises with each payment. */
+export const BEFORE_RESUMPTION_FLOOR = 0.7;
+/** After resumption, a term not paid in full keeps this share of its stage, rising with each payment. */
+export const AFTER_RESUMPTION_FLOOR = 0.5;
 export const SERIOUS_BALANCE_PCT = 25;
 export const MIN_TERMS_FOR_EXCELLENT = 2;
 export const RESUME_PCT = 60;
@@ -77,7 +82,6 @@ export const ACTIONS = {
 
 const num = (v) => (v === null || v === undefined || v === '' ? 0 : Number(v) || 0);
 const day = (d) => { const x = new Date(typeof d === 'string' ? `${d.slice(0, 10)}T00:00:00` : d); x.setHours(0, 0, 0, 0); return x; };
-const addDays = (d, n) => { const x = day(d); x.setDate(x.getDate() + n); return x; };
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const TERM_ORDER = ['1st Term', '2nd Term', '3rd Term'];
 
@@ -143,8 +147,9 @@ export function termOutcome(bill, payments = [], term = {}) {
 
 /**
  * The term being collected: { stage, value, cleared, reason }.
- * Paid in full: judged by when. Otherwise: the best stage still within reach, times how much is paid
- * (30% for nothing paid, up to 100%), so every early payment shows in the score at once.
+ * Paid in full: judged by when. Otherwise, before resumption: 70% rising to 100% with the share paid
+ * (nobody is late yet). After resumption: the best stage still within reach, times 50% to 100% by the
+ * share paid, so every payment shows in the score at once and paying late costs.
  */
 export function currentTermValue(row, payments = [], term = {}, today = new Date()) {
   const due = num(row?.total_due);
@@ -157,35 +162,21 @@ export function currentTermValue(row, payments = [], term = {}, today = new Date
   }
   const share = clamp01(paid / due);
   const reach = stageOn(term, today);
-  const cap = reach === 'late' ? STAGES.not_cleared.value : STAGES[reach].value;
   const next = nextMilestone(term, today);
   const when = next ? ` — paying in full before ${next.name} (${shortDate(next.on)}) scores ${next.stage === 'before_resumption' ? 'highest, with bonus points' : 'higher'}` : '';
-  return { stage: null, value: cap * (0.3 + 0.7 * share), cleared: false, reason: `${Math.round(100 * share)}% paid so far${when}` };
-}
-
-/**
- * Was a promise kept? Payments from the day it was made until the promised day (plus a few days'
- * grace) must add up to the amount promised (any payment, when no amount was given). Paying
- * everything owed also keeps it.
- */
-export function promiseStatus(promise, payments = [], { today = new Date(), balance = null } = {}) {
-  if (!promise.promised_on) return null;
-  const from = day(promise.created_at || promise.promised_on);
-  const until = addDays(promise.promised_on, PROMISE_GRACE_DAYS);
-  const paid = payments.filter((p) => day(p.paid_on) >= from && day(p.paid_on) <= until).reduce((a, p) => a + num(p.amount), 0);
-  const need = num(promise.promised_amount);
-  if ((need > 0 ? paid >= need : paid > 0) || (balance !== null && num(balance) <= 0 && paid > 0)) return 'kept';
-  return day(today) > until ? 'broken' : 'pending';
+  const value = reach === 'before_resumption'
+    ? BEFORE_RESUMPTION_FLOOR + (1 - BEFORE_RESUMPTION_FLOOR) * share
+    : (reach === 'late' ? STAGES.not_cleared.value : STAGES[reach].value) * (AFTER_RESUMPTION_FLOOR + (1 - AFTER_RESUMPTION_FLOOR) * share);
+  return { stage: null, value, cleared: false, reason: `${Math.round(100 * share)}% paid so far${when}` };
 }
 
 /**
  * @param current  fee_followup_status row for the term being collected
  * @param term     that term, with its dates (starts_on, test_on, exam_on, ends_on)
  * @param past     [{ term, outcome: { stage, value, share }, source }] for earlier terms since the start term
- * @param promises fee_followups rows with promised_on
  * @param payments every school-fee payment of the family [{ term_id, amount, paid_on }]
  */
-export function creditScore({ current = null, term = {}, past = [], promises = [], payments = [], today = new Date() }) {
+export function creditScore({ current = null, term = {}, past = [], payments = [], today = new Date() }) {
   const parts = [];
   const history = past.filter((p) => p.outcome);
 
@@ -202,28 +193,8 @@ export function creditScore({ current = null, term = {}, past = [], promises = [
   const now = currentTermValue(current, payments.filter((p) => !current || p.term_id === undefined || p.term_id === current.term_id), term, today);
   parts.push({ key: 'term', label: 'This term', max: WEIGHTS.term, points: round(WEIGHTS.term * now.value), reason: current ? now.reason : 'No bill this term' });
 
-  // ---- promises
   const balance = current ? num(current.balance) : null;
-  const judged = promises.map((p) => ({ ...p, status: promiseStatus(p, payments, { today, balance }) })).filter((p) => p.status);
-  const kept = judged.filter((p) => p.status === 'kept').length;
-  const broken = judged.filter((p) => p.status === 'broken').length;
-  const pending = judged.filter((p) => p.status === 'pending').length;
-  const decided = kept + broken;
-  parts.push({
-    key: 'promises', label: 'Promises', max: WEIGHTS.promises, points: decided ? round((WEIGHTS.promises * kept) / decided) : WEIGHTS.promises,
-    reason: decided || pending
-      ? [kept && `${kept} kept`, broken && `${broken} broken`, pending && `${pending} not yet due`].filter(Boolean).join(', ')
-      : 'No promises needed',
-  });
-
-  // ---- last term's debt still unpaid
   const left = current ? num(current.outstanding_left) : 0;
-  const share = left / (current ? Math.max(num(current.fees_after_discount), 1) : 1);
-  const debtPts = left <= 0 ? 25 : share <= 0.1 ? 18 : share <= 0.25 ? 12 : share <= 0.5 ? 6 : 0;
-  parts.push({
-    key: 'debt', label: "Last term's debt", max: WEIGHTS.debt, points: debtPts,
-    reason: left <= 0 ? (current && num(current.brought_forward) > 0 ? 'Cleared' : 'None') : `${fmt(left)} still unpaid`,
-  });
 
   // ---- early payment bonus
   const early = [...history.filter((p) => p.outcome.stage === 'before_resumption').map((p) => termLabel(p.term)),
@@ -248,7 +219,6 @@ export function creditScore({ current = null, term = {}, past = [], promises = [
   const unpaidTerms = history.filter((p) => p.outcome.stage === 'not_cleared').length;
   const persistent = [];
   if (left > 0) persistent.push("last term's fees still unpaid");
-  if (broken) persistent.push(`${broken} broken promise${broken === 1 ? '' : 's'}`);
   if (current && resumed && num(current.pct_paid) < RESUME_PCT) persistent.push(`below ${RESUME_PCT}% after resumption`);
   if (unpaidTerms >= 2) persistent.push(`${unpaidTerms} earlier terms not paid in full`);
   const why = [];
@@ -257,13 +227,13 @@ export function creditScore({ current = null, term = {}, past = [], promises = [
   if (persistent.length < 2) {
     why.push(persistent.length
       ? `only one sign of default (${persistent[0]}) — a pattern needs two`
-      : 'there is no pattern of default (unpaid debt from last term, broken promise, below 60% after resumption, repeated unpaid terms)');
+      : 'there is no pattern of default (unpaid debt from last term, below 60% after resumption, repeated unpaid terms)');
   }
   const severeAllowed = why.length === 0;
 
   return {
     score, band, capped, parts, severeAllowed, severeBlockedBecause: why, persistent,
-    balancePct: Math.round(balPct), promises: judged, history, termsOnRecord, thisTerm: now, bonus,
+    balancePct: Math.round(balPct), history, termsOnRecord, thisTerm: now, bonus,
   };
 }
 
@@ -303,14 +273,13 @@ export function termWithDates(term, settings = {}, feesTermId = null) {
  * Everything the score needs, for every family, from the raw rows.
  * @param statusRows  fee_status rows for all terms
  * @param payments    school-fee payments for all terms
- * @param followups   fee_followups rows
  * @param records     family_term_records rows: how a family paid a term whose payments are not in the app
  * @param terms       all terms
  * @param termId      the term being collected
  * @param currentRows fee_followup_status rows for termId
  * @param settings    school_settings (resumption_date, credit_start_term_id)
  */
-export function scoreAll({ statusRows = [], payments = [], followups = [], records = [], terms = [], termId, currentRows = [], settings = {}, today = new Date() }) {
+export function scoreAll({ statusRows = [], payments = [], records = [], terms = [], termId, currentRows = [], settings = {}, today = new Date() }) {
   const ordered = sortTerms(terms).map((t) => termWithDates(t, settings, termId));
   const idx = Object.fromEntries(ordered.map((t, i) => [t.id, i]));
   const now = idx[termId] ?? ordered.length;
@@ -319,7 +288,6 @@ export function scoreAll({ statusRows = [], payments = [], followups = [], recor
   const by = (rows, key) => { const m = {}; for (const r of rows) (m[r[key]] ||= []).push(r); return m; };
   const payBy = by(payments, 'family_id');
   const statusBy = by(statusRows, 'family_id');
-  const promiseBy = by(followups.filter((f) => f.promised_on), 'family_id');
   const recordBy = by(records, 'family_id');
   const out = {};
   for (const row of currentRows) {
@@ -346,7 +314,7 @@ export function scoreAll({ statusRows = [], payments = [], followups = [], recor
       return { term: t, source: 'none', outcome: null };
     });
     out[fid] = creditScore({
-      current: row, term: ordered[now] || {}, past, promises: promiseBy[fid] || [],
+      current: row, term: ordered[now] || {}, past,
       payments: mine.map((p) => ({ ...p })), today,
     });
   }

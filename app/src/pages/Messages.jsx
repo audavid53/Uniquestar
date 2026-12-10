@@ -6,6 +6,7 @@ import { billFor, childrenOf, feesTermId, loadSettings, termWord, useFinance, wa
 import { blobToBase64, feesBreakdownPdf } from '../lib/pdf.js';
 import { Sheet } from './Finance.jsx';
 import { CatchUpButton } from '../components/WhatsAppCatchUp.jsx';
+import ResultsReady from '../components/ResultsReady.jsx';
 
 const CATEGORIES = { fees: 'School fees', end_of_term: 'End of term / year', general: 'General', events: 'Events' };
 const AUDIENCES = [
@@ -39,12 +40,19 @@ export default function Messages({ ctx }) {
 
   const groups = {};
   for (const t of templates) (groups[t.category] ||= []).push(t);
+  // sending results reads every class's marks (admins) and logs them (finance): super admins, or an admin with the finance duty
+  const canResults = ctx.isSuper || (ctx.isAdmin && (ctx.duties || []).includes('finance'));
+  const resultsTpl = templates.find((t) => t.key === 'results_ready');
+  const TABS = [['library', '📚 Library'], ['results', '📄 Results'], ['history', '🕑 Sent & received']];
   return (
     <>
       <div className="pills">
-        {[['library', '📚 Library'], ['history', '🕑 Sent & received']].map(([k, l]) => <button key={k} className={`pill ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}</button>)}
+        {TABS.map(([k, l]) => <button key={k} className={`pill ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}</button>)}
       </div>
-      {tab === 'history' ? <HistoryLog ctx={ctx} data={data} /> : (
+      {tab === 'results' ? (canResults
+        ? <ResultsReady ctx={ctx} data={data} settings={settings} template={resultsTpl} />
+        : <div className="empty">Sending results needs a super administrator (it reads every class's marks).</div>)
+        : tab === 'history' ? <HistoryLog ctx={ctx} data={data} /> : (
         <>
           <p className="hello">Pick a message, check it, and send it to parents from the school's WhatsApp. Each parent gets their own name, children and figures.</p>
           {Object.entries(groups).map(([cat, list]) => (
@@ -60,7 +68,7 @@ export default function Messages({ ctx }) {
                   {t.description && <p className="sub">{t.description}</p>}
                   <div className="two" style={{ marginTop: 10 }}>
                     <button className="btn btn-soft" onClick={() => setEditing(t)}>Edit</button>
-                    <button className="btn btn-primary" onClick={() => setSending(t)}>Send…</button>
+                    <button className="btn btn-primary" onClick={() => (t.key === 'results_ready' ? setTab('results') : setSending(t))}>Send…</button>
                   </div>
                 </div>
               ))}

@@ -59,20 +59,21 @@ Each term is judged by **when its fees were paid in full**, using the term's dat
 | after the term ended | 40% |
 | not paid in full | 30% × the share paid |
 
+The score depends **only on when fees are paid**. Promises to pay stay in the History tab as notes for the office; they do not change the score.
+
 | Part | Points | What it looks at |
 | --- | --- | --- |
-| Payment history | 40 | Earlier terms since 1st Term 2026/2027, by when they were paid. 1st Term's payments are not in the app: it is read from what was still owed from it on the 2nd Term bill (nothing owed = paid in full, date not known), and the bursar can set when each family finished paying (*Earlier terms*). |
-| This term | 20 | Paid in full: by when. Otherwise the best stage still within reach × how much is paid, so every early payment raises the score at once. |
-| Promises | 15 | Promises to pay (History tab, with a date) kept or broken (3 days' grace). |
-| Last term's debt | 25 | How much of last term's outstanding is still unpaid. |
+| Payment history | 50 | Earlier terms since 1st Term 2026/2027, by when they were paid in full (no earlier term: 70%). 1st Term's payments are not in the app: it is read from what was still owed from it on the 2nd Term bill (nothing owed = paid in full, date not known), and the bursar can set when each family finished paying (*Earlier terms*). |
+| This term | 50 | Paid in full: by when. Before resumption nobody is late: 70%, rising with each payment to 100%. After resumption: the best stage still within reach × (50% + 50% × the share paid), so every payment raises the score at once. |
 | Early payment bonus | +10 | 5 points for each term paid in full before resumption. |
 
 **80+ Excellent** (needs two terms on record; the term being collected counts once paid) · **65–79 Good** · **45–64 Fair** · **below 45 Poor**.
 
 * Excellent / Good: reminders and payment plans only. Fair: a call or meeting first, then a final notice.
-* Withholding privileges or a fee drive is **within policy only** when the score is Poor **and** the balance is 25% or more of the fees **and** there is a pattern: at least two of last term's fees unpaid, a broken promise, below 60% after resumption, two or more earlier terms not paid. Those families are listed under **⚠ Serious default**.
+* Withholding privileges or a fee drive is **within policy only** when the score is Poor **and** the balance is 25% or more of the fees **and** there is a pattern: at least two of: last term's fees unpaid, below 60% after resumption, two or more earlier terms not paid. Those families are listed under **⚠ Serious default**.
 * **Record an action** logs reminders, calls, payment plans, final notices and serious measures with the score at the time. An action outside the policy is refused unless a **super admin** writes the reason (checked in the database too); the log can only be deleted by a super admin.
 * **Messages** mention the score gently with `{{credit_note}}` (in the fees reminder, breakdown, end-of-term packet and payment confirmation), e.g. *Thank you for paying before resumption. This commitment helps us plan better and attracts bonus points to your credit score, so should you ever fall short in future, your wards will be given more grace.* — or, while something is owed, an encouragement to pay before resumption (or before the first test / exams) to keep a good credit score.
+* **Results ready** messages (below) introduce the score to each family once a term.
 
 ### Payments sent on WhatsApp
 
@@ -96,6 +97,13 @@ A growing library of message types (fees packet, fees breakdown, payment confirm
 **Message after recording a payment**: in a family's *💳 Payment* tab, *✨ Write a message to the parent* (or *Write my own message* right after saving one). Type instructions ("thank them, remind them the balance is due before resumption"), *Generate*: Gemini writes it from the family's payments this term, balance, children and recent messages, never inventing figures. Edit, choose both parents or one (each is greeted by their own name) and send. On the confirmation screen the proprietress can also type instructions and *✨ Rewrite* the confirmation; every amount and date stays as it is.
 
 **Send** → choose who (everyone, owing, owe last term, below 60%, a class, or picked families; both parents by default, or the main parent only) → review and edit every draft → send a sample to the proprietress → send. Messages go one at a time through Evolution API and are logged under *History*.
+
+**📄 Results** (super admins, or an administrator with the finance duty): every class with how many results are **ready**, **sent** and **not ready yet**. A result is ready when it has every mark, the child's details (photo, reg. no, family, parents' WhatsApp), the comment and the behaviour ratings. Tap a class to see the ready children (and why the others are not ready), preview each message, send a sample to the proprietress, then **Send**: each family gets the *Results ready* message with the child's result sheet PDF, mother first, then father, each greeted by name. Sends are spaced by **random pauses** (35–95 s between families, 6–18 s between the two parents) so the school's number is not flagged; keep the page open, and *Stop* any time. Each result is logged (`result_notices`) so it is never sent twice.
+
+The family's **first** results message of the term also carries the credit score part (later children's messages in the same family leave it out):
+* `{{credit_thanks}}` — only for families that paid a term in full before resumption and have a Good or Excellent score: thanks them and says they have a good credit score (never the number).
+* `{{credit_intro}}` — introduces the score: fair to everyone, families with a good score are shown grace during fee drives; paying before resumption keeps it high, paying late (before the exams or after) can affect it.
+* `{{credit_nudge}}` — only while the fees term is owed: pay in full before resumption (with the date) to keep the score high, or, after resumption, before the next test / exams.
 
 ## Families & staff
 

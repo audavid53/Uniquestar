@@ -199,3 +199,15 @@ test('Pre-Nursery: a subject needs the exam letter and the subject comment', () 
   assert.equal(st.scoresDone, false);
   assert.equal(st.allDone, false);
 });
+
+test('readyIds: every mark, details, comment and behaviour', () => {
+  const cls = { id: 'j', section: 'jss' };
+  const mine = [{ id: 'm', class_id: 'j' }];
+  const kidsHere = [{ id: 'a', ...done }, { id: 'b', ...done }, { id: 'c', ...done, photo_path: null }, { id: 'd', ...done }];
+  const rows = ['a', 'b', 'c', 'd'].map((k) => ex(k, 'm'));
+  const sheets = { a: sheet('Good'), b: sheet('Good', {}), c: sheet('Good') }; // b: no behaviour, c: no photo, d: no comment
+  const st = classStatus({ cls, full: true, kids: kidsHere, mine, rows, sheets });
+  assert.deepEqual(st.readyIds, ['a']);
+  // a subject teacher's view only needs the marks
+  assert.deepEqual(classStatus({ cls, full: false, kids: kidsHere, mine, rows, sheets }).readyIds, ['a', 'b', 'c', 'd']);
+});

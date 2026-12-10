@@ -36,7 +36,50 @@ export const PLACEHOLDERS = {
   balance_paragraph: 'Balance sentence after a payment (payment confirmation)',
   commitment_sentence: 'Encouragement to pay the rest before resumption; left out when fully paid (payment confirmation)',
   credit_note: 'A gentle word about the credit score: thanks for paying before resumption (bonus points, more grace in future), or a nudge to pay early to keep a good score',
+  child_name: "The child's name (results message)",
+  class_name: "The child's class (results message)",
+  result_term: 'The term of the result, e.g. First Term (results message)',
+  credit_thanks: 'Thanks for paying before resumption and "you have a good credit score" (results message; first message of the term, families who paid before resumption only)',
+  credit_intro: 'What the parent credit score is (results message; first message of the term only)',
+  credit_nudge: 'When to pay this term to keep a good credit score (results message; first message of the term, families still owing)',
 };
+
+/** What the parent credit score is, in the results message. No numbers. */
+export const CREDIT_INTRO = [
+  '*Introducing our parent credit score*',
+  'To make our system fair, we have introduced a parent credit score, so that parents with a good credit score can be shown grace during fee drives.',
+  "To support the school's planning, parents who pay before resumption will maintain a high credit score, while paying late, before the exams or after, can affect your credit score.",
+];
+
+/**
+ * The credit part of a results message (never the score itself).
+ * @param credit   the family's creditScore() for the term being collected, or null
+ * @param balance  what the family still owes for that term
+ * @param feesTerm that term, with its dates; resumption: its resumption date
+ * @param first    true for the family's first results message this term: only that one carries it
+ */
+export function resultCreditVars({ credit, balance, feesTerm = {}, resumption, termName = '', first = true, today = new Date() }) {
+  if (!first) return { credit_thanks: '', credit_intro: '', credit_nudge: '' };
+  // paid a term in full before resumption (this one or an earlier one), and the score is good
+  const early = !!credit && credit.bonus > 0 && ['good', 'excellent'].includes(credit.band.key);
+  const owes = Number(balance) > 0;
+  let nudge = '';
+  if (owes) {
+    const before = resumption && dayOf(today) < dayOf(resumption);
+    if (before) nudge = `${termName ? `${termName} fees: p` : 'P'}aying in full before resumption on ${longDate(resumption)} will keep your credit score high.`;
+    else {
+      const next = nextMilestone({ ...feesTerm, starts_on: null }, today);
+      nudge = next && next.stage !== 'after_exam'
+        ? `Please complete your ${termName ? `${termName} ` : ''}fees before ${next.name} on ${longDate(next.on)} to keep a good credit score.`
+        : `Please complete your ${termName ? `${termName} ` : ''}fees as soon as possible to keep a good credit score.`;
+    }
+  }
+  return {
+    credit_thanks: early ? 'Thank you for paying your fees before resumption. Your commitment helps us plan better, and you have a good credit score.' : '',
+    credit_intro: CREDIT_INTRO.join('\n'),
+    credit_nudge: nudge,
+  };
+}
 
 const dayOf = (d) => { const x = new Date(typeof d === 'string' ? `${d.slice(0, 10)}T00:00:00` : d); x.setHours(0, 0, 0, 0); return x; };
 
@@ -245,3 +288,6 @@ export function intlPhone(raw) {
   if (d.length === 10 && !d.startsWith('0')) d = `234${d}`;
   return d;
 }
+
+/** A random wait in milliseconds between min and max seconds, so bulk sends never keep a steady pace. */
+export const randomPause = (min, max, rand = Math.random) => Math.round((min + (max - min) * rand()) * 1000);
