@@ -251,7 +251,7 @@ input.caps { text-transform: uppercase; }
 .stage { border: 0; background: #fff; border-radius: 12px; padding: 8px 6px; box-shadow: 0 1px 2px rgba(20,25,60,.06); cursor: pointer; text-align: center; display: flex; flex-direction: column; gap: 1px; border-top: 3px solid #e3e6ee; min-width: 0; }
 .stage small { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
 .stage b { font-size: 16px; font-variant-numeric: tabular-nums; color: var(--bad); }
-.stage span { font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage span { font-size: 11px; font-weight: 600; color: var(--muted); line-height: 1.2; }
 .stage.warn { border-top-color: var(--warn); } .stage.warn b { color: var(--warn); }
 .stage.ok { border-top-color: var(--ok); } .stage.ok b { color: var(--ok); }
 .stage.on { background: var(--blue-soft); box-shadow: inset 0 0 0 2px var(--blue); cursor: default; }

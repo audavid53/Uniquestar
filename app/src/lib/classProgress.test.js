@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classProgress, classStatus, examDone, fetchAll, missingData, pageForClass, recordedSubjects } from './classProgress.js';
+import { behaviourDone, classProgress, classStatus, commentDone, examDone, fetchAll, missingData, pageForClass, recordedSubjects } from './classProgress.js';
+import { TRAITS } from './grading.js';
+
+const rated = Object.fromEntries(TRAITS.map(([k]) => [k, 'A']));
+const sheet = (comment, traits = rated) => ({ comment, traits });
 
 const subjects = [{ id: 'bio', class_id: 'ss1' }, { id: 'chem', class_id: 'ss1' }, { id: 'x', class_id: 'other' }];
 const kids = ['k1', 'k2'];
@@ -18,32 +22,32 @@ test('an exam is done with a mark, a letter or "absent"; a CA alone is not', () 
 
 test('class teacher: scores first, then comments, then done', () => {
   const a = { cls: jss1, full: true, subjectIds: null };
-  assert.equal(classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k2', 'bio'), ex('k1', 'chem')], new Set()).label, 'Scores 1/2');
+  assert.equal(classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k2', 'bio'), ex('k1', 'chem')], {}).label, 'Scores 1/2');
   const all = [ex('k1', 'bio'), ex('k2', 'bio'), ex('k1', 'chem'), ex('k2', 'chem')];
-  const p = classProgress(a, kids, subjects, all, new Set(['k1']));
-  assert.equal(p.label, 'Comments 1/2');
+  const p = classProgress(a, kids, subjects, all, { k1: sheet('Good'), k2: sheet('Good', {}) });
+  assert.equal(p.label, 'Comments 1/2'); // k2 has no behaviour ratings
   assert.equal(p.done, false);
-  const d = classProgress(a, kids, subjects, all, new Set(['k1', 'k2']));
+  const d = classProgress(a, kids, subjects, all, { k1: sheet('Good'), k2: sheet('Fine') });
   assert.equal(d.label, 'Results done');
   assert.equal(d.done, true);
 });
 
 test('subject teacher: done when their subjects have every exam mark', () => {
   const a = { cls: jss1, full: false, subjectIds: ['bio'] };
-  assert.equal(classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k1', 'chem'), ex('k2', 'chem')], new Set()).label, 'Scores 0/1');
-  const p = classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k2', 'bio')], new Set());
+  assert.equal(classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k1', 'chem'), ex('k2', 'chem')], {}).label, 'Scores 0/1');
+  const p = classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k2', 'bio')], {});
   assert.equal(p.label, 'Scores done');
   assert.equal(p.done, true);
 });
 
 test('marks from other classes are ignored', () => {
   const a = { cls: jss1, full: false, subjectIds: ['bio'] };
-  assert.equal(classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k2', 'chem'), ex('zz', 'bio')], new Set()).label, 'Scores 0/1');
+  assert.equal(classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k2', 'chem'), ex('zz', 'bio')], {}).label, 'Scores 0/1');
 });
 
 test('an empty class is never "done"', () => {
   const a = { cls: jss1, full: true, subjectIds: null };
-  assert.equal(classProgress(a, [], subjects, [], new Set()).done, false);
+  assert.equal(classProgress(a, [], subjects, [], {}).done, false);
 });
 
 test('SS electives: a subject is for the children with marks in it', () => {
@@ -88,18 +92,30 @@ test('switching class keeps the page unless that class does not offer it', () =>
   assert.equal(pageForClass('home', false, ['children', 'results']), 'home');
 });
 
-test('result data: names, boy/girl, age (or date of birth) and photo; reg. no is optional', () => {
-  assert.deepEqual(missingData({ surname: 'OKON', first_name: 'ADA', sex: 'Female', age: '4', photo_path: 'p.jpg' }), []);
-  assert.deepEqual(missingData({ surname: 'OKON', first_name: '', sex: null, date_of_birth: '2020-01-01' }), ['first name', 'boy/girl', 'photo']);
-  assert.deepEqual(missingData({ surname: ' ' }), ['surname', 'first name', 'boy/girl', 'age', 'photo']);
+test('child data: names, boy/girl, age, reg. no, photo, family and a WhatsApp number', () => {
+  const ok = { surname: 'OKON', first_name: 'ADA', sex: 'Female', age: '4', reg_no: 'US/001', photo_path: 'p.jpg', family_id: 'f1', family: { father_phone: '', mother_phone: '0803' } };
+  assert.deepEqual(missingData(ok), []);
+  assert.deepEqual(missingData({ ...ok, reg_no: ' ' }), ['reg. no']);
+  assert.deepEqual(missingData({ ...ok, family: { father_phone: null, mother_phone: '' } }), ['WhatsApp']);
+  assert.deepEqual(missingData({ ...ok, family_id: null, family: null }), ['family', 'WhatsApp']);
+  assert.deepEqual(missingData({ surname: 'OKON', first_name: '', sex: null, date_of_birth: '2020-01-01' }), ['first name', 'boy/girl', 'reg. no', 'photo', 'family', 'WhatsApp']);
+});
+
+test('step 3: a comment and every behaviour rating', () => {
+  assert.equal(commentDone(sheet(' ')), false);
+  assert.equal(commentDone(sheet('Good')), true);
+  assert.equal(behaviourDone(sheet('Good', { ...rated, t_health: '' })), false);
+  assert.equal(behaviourDone(sheet('Good')), true);
+  assert.equal(behaviourDone(undefined), false);
 });
 
 test('class status: the three steps', () => {
-  const full = { surname: 'A', first_name: 'B', sex: 'Male', age: '5', photo_path: 'x' };
+  const full = { surname: 'A', first_name: 'B', sex: 'Male', age: '5', reg_no: 'R1', photo_path: 'x', family_id: 'f', family: { father_phone: '080' } };
   const kidsS = [{ id: 'k1', reviewed: true, ...full }, { id: 'k2', reviewed: false, ...full, photo_path: null }, { id: 'k3', reviewed: true, ...full }];
   const mine = [{ id: 'bio', name: 'BIOLOGY' }, { id: 'chem', name: 'CHEMISTRY' }];
   const rows = [ex('k1', 'bio'), ex('k1', 'chem'), ex('k2', 'bio'), ex('k2', 'chem'), ex('k3', 'bio')];
-  const d = classStatus({ cls: jss1, full: true, kids: kidsS, mine, rows, commented: new Set(['k1', 'k3']) });
+  const sheets = { k1: sheet('Good'), k2: sheet('', rated), k3: sheet('Fine') };
+  const d = classStatus({ cls: jss1, full: true, kids: kidsS, mine, rows, sheets });
   assert.equal(d.complete, 1); // k1 only: k2 has no comment, k3 misses chemistry
   assert.equal(d.percent, 33);
   assert.deepEqual(d.perSubject.map((s) => [s.name, s.done, s.complete]), [['BIOLOGY', 3, true], ['CHEMISTRY', 2, false]]);
@@ -108,10 +124,21 @@ test('class status: the three steps', () => {
   assert.equal(d.dataComplete, 2);
   assert.deepEqual(d.gaps, { photo: 1 });
   assert.equal(d.comments, 2);
+  assert.equal(d.behaviour, 3);
   assert.equal(d.marksMissing, 1);
-  assert.deepEqual(d.stages.map((s) => [s.key, s.done, s.of, s.ok]), [['children', 2, 3, false], ['scores', 1, 2, false], ['results', 1, 3, false]]);
+  // step 1 counts children checked AND complete (k2 has no photo); step 3 counts comment + behaviour
+  assert.deepEqual(d.stages.map((s) => [s.key, s.done, s.of, s.ok]), [['children', 2, 3, false], ['scores', 1, 2, false], ['results', 2, 3, false]]);
+  // step 3 is done with every comment and behaviour, even while scores are still missing
+  const all = classStatus({ cls: jss1, full: true, kids: kidsS, mine, rows, sheets: { ...sheets, k2: sheet('Ok') } });
+  assert.equal(all.stages[2].ok, true);
+  assert.equal(all.stages[1].ok, false);
+  assert.equal(all.allDone, false);
+  // checked everyone, but a reg. no is missing: step 1 is not done
+  const noReg = kidsS.map((k) => ({ ...k, reviewed: true, photo_path: 'x', reg_no: k.id === 'k3' ? '' : 'R' }));
+  assert.equal(classStatus({ cls: jss1, full: true, kids: noReg, mine, rows, sheets }).stages[0].ok, false);
+  assert.equal(classStatus({ cls: jss1, full: true, kids: noReg.map((k) => ({ ...k, reg_no: 'R' })), mine, rows, sheets }).stages[0].ok, true);
   // subject teacher: comments don't count
-  assert.equal(classStatus({ cls: jss1, full: false, kids: kidsS, mine, rows, commented: new Set() }).complete, 2);
+  assert.equal(classStatus({ cls: jss1, full: false, kids: kidsS, mine, rows }).complete, 2);
 });
 
 test('fetchAll reads every page', async () => {
@@ -127,6 +154,6 @@ test('fetchAll reads every page', async () => {
 
 test('SS class in the dock: an elective with its own few takers counts as recorded', () => {
   const a = { cls: ss1, full: false, subjectIds: ['bio', 'chem'] };
-  const p = classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k2', 'bio'), ex('k2', 'chem')], new Set());
+  const p = classProgress(a, kids, subjects, [ex('k1', 'bio'), ex('k2', 'bio'), ex('k2', 'chem')], {});
   assert.equal(p.label, 'Scores done');
 });

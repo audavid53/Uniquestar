@@ -4,9 +4,7 @@ import { loadBitmap } from '../lib/photo.js';
 import { savePhoto } from '../lib/photoStore.js';
 import PhotoCropper from '../components/PhotoCropper.jsx';
 import { StageBar, statusOf, useClassRows } from '../components/ClassStatus.jsx';
-import { missingData } from '../lib/classProgress.js';
-
-const GAPS = ['photo', 'age', 'boy/girl', 'first name', 'surname'];
+import { DATA_ITEMS, missingData } from '../lib/classProgress.js';
 
 export default function Children({ ctx }) {
   const { cls, notify } = ctx;
@@ -38,6 +36,7 @@ export default function Children({ ctx }) {
   const done = students.filter((s) => s.reviewed).length;
   const missing = Object.fromEntries(students.map((s) => [s.id, missingData(s)]));
   const complete = students.filter((s) => !missing[s.id].length).length;
+  const ready = students.filter((s) => s.reviewed && !missing[s.id].length).length;
   const gaps = {};
   for (const m of Object.values(missing)) for (const x of m) gaps[x] = (gaps[x] || 0) + 1;
   const pct = (x) => `${students.length ? (100 * x) / students.length : 0}%`;
@@ -51,17 +50,18 @@ export default function Children({ ctx }) {
           <div className="progress"><i className={done === students.length ? 'ok' : ''} style={{ width: pct(done) }} /></div>
         </div>
         <div>
-          <b>{complete} of {students.length}</b><span>have all the data for their result</span>
+          <b>{complete} of {students.length}</b><span>have all their details</span>
           <div className="progress"><i className={complete === students.length ? 'ok' : ''} style={{ width: pct(complete) }} /></div>
         </div>
       </div>
       {complete < students.length && (
         <p className="note" style={{ textAlign: 'left', marginTop: -6 }}>
-          A result needs the surname, first name, boy/girl, age and a passport photo.
-          Still missing: {GAPS.filter((g) => gaps[g]).map((g) => `${g} (${gaps[g]})`).join(', ')}.
+          This step is done when every child is checked and has a surname, first name, boy/girl, age, reg. no,
+          passport photo, a family and a parent's WhatsApp number. Still missing: {DATA_ITEMS.filter((g) => gaps[g]).map((g) => `${g} (${gaps[g]})`).join(', ')}.
           {gaps.photo ? ' Photos are added by the digital administrator.' : ''}
         </p>
       )}
+      {students.length > 0 && ready === students.length && <div className="sync ok">✓ Every child is checked and has all their details</div>}
       {done < students.length && (
         <p className="hello">Tap each child to check their name, boy/girl, age and parents' numbers, then press <b>Save</b>.</p>
       )}
@@ -84,7 +84,7 @@ export default function Children({ ctx }) {
               <div className="sub">{[s.sex, s.age && `Age ${s.age}`].filter(Boolean).join(' · ') || 'Details missing'}</div>
               {missing[s.id].length > 0 && <div className="sub bad-text">No {missing[s.id].join(', ')}</div>}
             </div>
-            <span className={`dot ${s.reviewed ? 'ok' : 'warn'}`} title={s.reviewed ? 'Checked' : 'To check'} />
+            <span className={`dot ${s.reviewed && !missing[s.id].length ? 'ok' : 'warn'}`} title={!s.reviewed ? 'To check' : missing[s.id].length ? 'Checked, details missing' : 'Done'} />
             <span className="chev">›</span>
           </div>
         ))}
@@ -159,7 +159,8 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
         if (error) throw error;
       }
       if (photo && box.current) await savePhoto(id, photo.bitmap, box.current, { keepOriginal: photo.fresh, blue });
-      notify('Saved ✓');
+      const still = missingData({ ...row, photo_path: photo ? 'new' : student?.photo_path, family: fid ? (ownFamily ? f : families.find((x) => x.id === fid)) : null });
+      notify(still.length ? `Saved. Still needed: ${still.join(', ')}` : 'Saved ✓');
       onSaved();
     } catch (e) {
       notify(e.message);
@@ -216,7 +217,7 @@ function ChildSheet({ ctx, student, photoUrl, families, onClose, onSaved }) {
         <label className="field"><span>Age (e.g. 4 or 4+)</span>
           <input inputMode="numeric" value={s.age} maxLength={3} placeholder="Age"
             onChange={(e) => setS({ ...s, age: e.target.value.replace(/[^0-9+]/g, '').replace(/\+(?=.)/g, '') })} /></label>
-        <label className="field"><span>Reg. number (optional)</span><input value={s.reg_no} onChange={ss('reg_no')} /></label>
+        <label className="field"><span>Reg. number</span><input value={s.reg_no} onChange={ss('reg_no')} /></label>
 
         <div className="section-title">Parents</div>
         {families.length > 0 && (

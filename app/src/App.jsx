@@ -284,14 +284,14 @@ function useClassProgress(state, assignments, page, classId) {
       const [st, sc, sh] = await Promise.all([
         fetchAll(() => supabase.from('students').select('id, class_id').eq('active', true).in('class_id', ids).order('id')),
         fetchAll(() => supabase.from('scores').select('id, student_id, subject_id, exam, exam_grade, absent').eq('term_id', term.id).order('id')),
-        fetchAll(() => supabase.from('result_sheets').select('id, student_id, comment').eq('term_id', term.id).not('comment', 'is', null).order('id')),
+        fetchAll(() => supabase.from('result_sheets').select('id, student_id, comment, traits').eq('term_id', term.id).order('id')),
       ]);
       if (!live || st.error || sc.error || sh.error) return;
-      const commented = new Set(sh.data.filter((r) => r.comment?.trim()).map((r) => r.student_id));
+      const sheets = Object.fromEntries(sh.data.map((r) => [r.student_id, r]));
       const next = {};
       for (const a of assignments) {
         const kids = st.data.filter((k) => k.class_id === a.cls.id).map((k) => k.id);
-        next[a.cls.id] = classProgress(a, kids, state.subjects, sc.data, commented);
+        next[a.cls.id] = classProgress(a, kids, state.subjects, sc.data, sheets);
       }
       setProgress(next);
     })();

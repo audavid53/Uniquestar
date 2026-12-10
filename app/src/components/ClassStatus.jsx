@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../supabase.js';
 import { classStatus, fetchAll } from '../lib/classProgress.js';
 
-const KID_FIELDS = 'id, reviewed, surname, first_name, other_names, sex, age, date_of_birth, photo_path';
+const KID_FIELDS = 'id, reviewed, surname, first_name, other_names, sex, age, date_of_birth, reg_no, photo_path, family_id, family:families(father_phone, mother_phone)';
 
 /** The class's rows for this term: children, score rows and (class teacher) comments. */
 export function useClassRows(ctx) {
@@ -15,7 +15,7 @@ export function useClassRows(ctx) {
     const [sc, sh] = ids.length ? await Promise.all([
       fetchAll(() => supabase.from('scores').select('id, student_id, subject_id, exam, exam_grade, absent')
         .eq('term_id', currentTerm.id).in('student_id', ids).order('id')),
-      full ? fetchAll(() => supabase.from('result_sheets').select('id, student_id, comment')
+      full ? fetchAll(() => supabase.from('result_sheets').select('id, student_id, comment, traits')
         .eq('term_id', currentTerm.id).in('student_id', ids).order('id')) : { data: [] },
     ]) : [{ data: [] }, { data: [] }];
     if (sc.error || sh.error) return notify((sc.error || sh.error).message);
@@ -23,7 +23,7 @@ export function useClassRows(ctx) {
       classId: cls.id,
       kids,
       scores: sc.data,
-      commented: new Set(sh.data.filter((r) => r.comment?.trim()).map((r) => r.student_id)),
+      sheets: Object.fromEntries(sh.data.map((r) => [r.student_id, r])),
     });
   }, [cls.id, full, currentTerm.id, notify]);
   useEffect(() => { setRows(null); load(); }, [load]);
@@ -37,7 +37,7 @@ export function statusOf(ctx, rows, scores = rows?.scores) {
   if (!rows) return null;
   return classStatus({
     cls: ctx.cls, full: ctx.full, kids: rows.kids, mine: mySubjects(ctx),
-    classSubjects: ctx.subjects.filter((s) => s.class_id === ctx.cls.id).length, rows: scores, commented: rows.commented,
+    classSubjects: ctx.subjects.filter((s) => s.class_id === ctx.cls.id).length, rows: scores, sheets: rows.sheets,
   });
 }
 

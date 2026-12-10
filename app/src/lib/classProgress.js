@@ -1,5 +1,6 @@
 // Progress of a class through the three steps (check children, enter scores, results).
 // Pure (unit-tested); the pages fetch the rows.
+import { TRAITS } from './grading.js';
 
 /** Every row of a query, past PostgREST's 1,000-row cap. make() builds the query afresh (ordered). */
 export async function fetchAll(make, size = 1000) {
@@ -23,16 +24,31 @@ export const hasElectives = (cls) => cls?.section === 'ss';
 /** Pre-Nursery to Grade 5: the class teacher records every subject. */
 export const recordsAllSubjects = (cls) => ['creche', 'pre_nursery', 'nursery', 'primary'].includes(cls?.section);
 
-/** What a child's result sheet still needs from the class list (reg. no is optional). */
+/** The items a child needs before Check children is done, in the order they are listed. */
+export const DATA_ITEMS = ['surname', 'first name', 'boy/girl', 'age', 'reg. no', 'photo', 'family', 'WhatsApp'];
+
+/**
+ * What a child still needs before Check children is done: names, boy/girl, age, reg. no,
+ * passport photo, a family and at least one parent's WhatsApp number.
+ * st.family: { father_phone, mother_phone } (from families) or null.
+ */
 export function missingData(st) {
   const out = [];
   if (!st.surname?.trim()) out.push('surname');
   if (!st.first_name?.trim()) out.push('first name');
   if (!st.sex) out.push('boy/girl');
   if (!has(st.age) && !st.date_of_birth) out.push('age');
+  if (!st.reg_no?.trim()) out.push('reg. no');
   if (!st.photo_path) out.push('photo');
+  if (!st.family_id && !st.family) out.push('family');
+  if (!st.family?.father_phone?.trim() && !st.family?.mother_phone?.trim()) out.push('WhatsApp');
   return out;
 }
+
+/** Step 3 for one child: the class teacher's comment is written. sh: the result_sheets row. */
+export const commentDone = (sh) => !!sh?.comment?.trim();
+/** Step 3 for one child: every behaviour (personality) rating is given. */
+export const behaviourDone = (sh) => TRAITS.every(([k]) => !!sh?.traits?.[k]);
 
 /**
  * Which subjects are recorded in a class.
@@ -77,15 +93,16 @@ export function recordedSubjects({ kids, subjects, rows, electives = false, clas
 /**
  * The class dock: is this class done? a: { cls, full, subjectIds } (one of the teacher's classes).
  * kids: active student ids in that class; subjects: all subjects; rows: this term's score rows;
- * commented: Set of student ids with a result comment this term.
+ * sheets: { [student id]: result_sheets row ({ comment, traits }) } for this term.
  */
-export function classProgress(a, kids, subjects, rows, commented) {
+export function classProgress(a, kids, subjects, rows, sheets) {
   const all = subjects.filter((s) => s.class_id === a.cls.id);
   const mine = all.filter((s) => a.full || a.subjectIds?.includes(s.id));
   const rec = recordedSubjects({ kids, subjects: mine, rows, electives: hasElectives(a.cls), classSubjects: all.length });
   const scoresDone = kids.length > 0 && mine.length > 0 && rec.recorded === mine.length;
-  const results = rec.assessed.filter((k) => rec.hasAll(k) && commented.has(k)).length;
-  const comments = rec.assessed.filter((k) => commented.has(k)).length;
+  const written = (k) => commentDone(sheets[k]) && behaviourDone(sheets[k]);
+  const results = rec.assessed.filter((k) => rec.hasAll(k) && written(k)).length;
+  const comments = rec.assessed.filter(written).length;
   const resultsDone = scoresDone && rec.assessed.length > 0 && results === rec.assessed.length;
   // the step the class is on: scores until every subject is recorded, then comments
   const scoresLabel = scoresDone ? 'Scores done' : `Scores ${rec.recorded}/${mine.length}`;
@@ -110,22 +127,29 @@ export function pageForClass(page, full, fullOnlyPages) {
 
 /**
  * Everything the class pages show about the three steps.
- * kids: student rows ({ id, reviewed, surname, first_name, sex, age, date_of_birth, photo_path });
+ * kids: student rows ({ id, reviewed, surname, first_name, sex, age, date_of_birth, reg_no, photo_path, family_id, family });
  * mine: the subjects this teacher sees; classSubjects: how many subjects the class has;
- * rows: this term's score rows; commented: Set of student ids.
+ * rows: this term's score rows; sheets: { [student id]: result_sheets row ({ comment, traits }) }.
+ *
+ * Step 1 is done when every child is checked and has all its data; step 2 when every subject is
+ * recorded; step 3 when every child has a comment and behaviour ratings (whatever step 2 says).
  */
-export function classStatus({ cls, full, kids, mine, classSubjects = mine.length, rows, commented }) {
+export function classStatus({ cls, full, kids, mine, classSubjects = mine.length, rows, sheets = {} }) {
   const ids = kids.map((k) => k.id);
   const rec = recordedSubjects({ kids: ids, subjects: mine, rows, electives: hasElectives(cls), classSubjects });
   const missing = Object.fromEntries(kids.map((k) => [k.id, missingData(k)]));
   const gaps = {};
   for (const m of Object.values(missing)) for (const x of m) gaps[x] = (gaps[x] || 0) + 1;
   const of = rec.assessed.length;
-  const complete = rec.assessed.filter((k) => rec.hasAll(k) && (!full || commented.has(k))).length;
+  const written = (k) => commentDone(sheets[k]) && behaviourDone(sheets[k]);
+  const complete = rec.assessed.filter((k) => rec.hasAll(k) && (!full || written(k))).length;
   const scoresDone = mine.length > 0 && rec.recorded === mine.length;
   const checked = kids.filter((k) => k.reviewed).length;
   const dataComplete = kids.filter((k) => !missing[k.id].length).length;
-  const comments = rec.assessed.filter((k) => commented.has(k)).length;
+  const ready = kids.filter((k) => k.reviewed && !missing[k.id].length).length; // checked and complete
+  const comments = rec.assessed.filter((k) => commentDone(sheets[k])).length;
+  const behaviour = rec.assessed.filter((k) => behaviourDone(sheets[k])).length;
+  const writtenAll = rec.assessed.filter(written).length;
   return {
     kids: kids.length,
     of, // children who get a result sheet (those with marks)
@@ -142,14 +166,17 @@ export function classStatus({ cls, full, kids, mine, classSubjects = mine.length
     missing, // per child: what its result sheet still needs
     gaps, // how many children miss each item
     comments,
+    behaviour,
+    written: writtenAll,
+    ready,
     marksMissing: rec.assessed.filter((k) => !rec.hasAll(k)).length,
     stages: [
-      { key: 'children', label: 'Check children', done: checked, of: kids.length, ok: kids.length > 0 && checked === kids.length && dataComplete === kids.length,
+      { key: 'children', label: 'Check children', done: ready, of: kids.length, ok: kids.length > 0 && ready === kids.length,
         detail: `${checked}/${kids.length} checked · ${dataComplete}/${kids.length} data complete` },
       { key: 'scores', label: 'Enter scores', done: rec.recorded, of: mine.length, ok: scoresDone,
         detail: `${rec.recorded}/${mine.length} subjects recorded` },
-      { key: 'results', label: 'Results & comments', done: complete, of, ok: of > 0 && scoresDone && complete === of,
-        detail: `${comments}/${of} comments · ${complete}/${of} results ready` },
+      { key: 'results', label: 'Comments & behaviour', done: writtenAll, of, ok: of > 0 && writtenAll === of,
+        detail: `${comments}/${of} comments · ${behaviour}/${of} behaviour` },
     ],
   };
 }

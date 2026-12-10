@@ -1,7 +1,6 @@
 import React from 'react';
 import { mySubjects, statusOf, useClassRows } from '../components/ClassStatus.jsx';
-
-const GAP_ORDER = ['photo', 'age', 'boy/girl', 'first name', 'surname'];
+import { DATA_ITEMS } from '../lib/classProgress.js';
 
 /** My class: how far this class's results are, at a glance, and the one thing to do next. */
 export default function ClassHome({ ctx }) {
@@ -14,11 +13,11 @@ export default function ClassHome({ ctx }) {
   if (!d.kids) return <div className="empty">No children in {cls.name} yet.</div>;
 
   const [s1, s2, s3] = d.stages;
-  const next = full && !s1.ok ? { key: 'children', label: 'Check children' }
+  const next = full && d.checked < d.kids ? { key: 'children', label: 'Check children' }
     : !d.scoresDone ? { key: 'scores', label: 'Enter scores' }
-    : full && !d.allDone ? { key: 'results', label: 'Write comments' }
+    : full && !s3.ok ? { key: 'results', label: 'Write comments & behaviour' }
     : full ? { key: 'results', label: 'Download results' } : { key: 'scores', label: 'Review scores' };
-  const gaps = GAP_ORDER.filter((g) => d.gaps[g]).map((g) => `${d.gaps[g]} no ${g}`).join(' · ');
+  const gaps = DATA_ITEMS.filter((g) => d.gaps[g]).map((g) => `${d.gaps[g]} no ${g}`).join(' · ');
 
   return (
     <>
@@ -36,11 +35,11 @@ export default function ClassHome({ ctx }) {
           <div className="section-title">Preparing the results</div>
           <div className="card stage-list">
             <StageRow n={1} s={s1} onClick={() => go('children')}
-              lines={[`${d.checked} of ${d.kids} children checked`, `${d.dataComplete} of ${d.kids} have all the data for their result${gaps ? ` (${gaps})` : ''}`]} />
+              lines={[`${d.checked} of ${d.kids} children checked`, `${d.dataComplete} of ${d.kids} have all their details${gaps ? ` (${gaps})` : ''}`]} />
             <StageRow n={2} s={s2} onClick={() => go('scores')}
               lines={[`${d.subjectsComplete} of ${d.subjects} subjects recorded`, d.marksMissing ? `${d.marksMissing} ${d.marksMissing === 1 ? 'child is' : 'children are'} still missing a mark` : 'Every child has every mark']} />
             <StageRow n={3} s={s3} onClick={() => go('results')}
-              lines={[`${d.comments} of ${d.of} comments written`, `${d.complete} of ${d.of} results ready to print`]} />
+              lines={[`${d.comments} of ${d.of} comments written`, `${d.behaviour} of ${d.of} have behaviour ratings`, `${d.complete} of ${d.of} results ready to print (marks, comment and behaviour)`]} />
           </div>
         </>
       ) : (

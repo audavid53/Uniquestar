@@ -8,6 +8,7 @@ import PdfPreview from '../components/PdfPreview.jsx';
 import { recall, remember } from '../lib/memory.js';
 import { leadTitle } from '../lib/teaching.js';
 import { StageBar, statusOf, useClassRows } from '../components/ClassStatus.jsx';
+import { behaviourDone, commentDone } from '../lib/classProgress.js';
 
 const TERM_WORD = { '1st Term': 'FIRST TERM', '2nd Term': 'SECOND TERM', '3rd Term': 'THIRD TERM' };
 const n = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
@@ -129,7 +130,7 @@ export default function Results({ ctx }) {
   if (!data.students.length) return <div className="empty">No children in {cls.name} yet.</div>;
   // the steps are for the current term: comments written here count straight away
   const live = rows && term.id === currentTerm.id
-    ? { ...rows, commented: new Set(Object.entries(data.sheets).filter(([, r]) => r.comment?.trim()).map(([id]) => id)) } : rows;
+    ? { ...rows, sheets: data.sheets } : rows;
   const order = [...data.students].sort((a, b) => (calc.perStudent[a.id].position ?? 1e9) - (calc.perStudent[b.id].position ?? 1e9));
 
   return (
@@ -148,7 +149,11 @@ export default function Results({ ctx }) {
             <div key={st.id} className="row" onClick={() => setOpen(st)}>
               <div className="main">
                 <div className="name">{(fullName(st) || st.surname).toUpperCase()}</div>
-                <div className="sub">{p.subjectsTaken ? (letters ? `Grade ${p.grade || '—'} · ${p.subjectsTaken} of ${data.subjects.length} subjects` : `Average ${fmt(p.average)}`) : 'No marks yet'}{data.sheets[st.id]?.comment ? ' · ✓ comment done' : ' · comment to write'}</div>
+                <div className="sub">{p.subjectsTaken ? (letters ? `Grade ${p.grade || '—'} · ${p.subjectsTaken} of ${data.subjects.length} subjects` : `Average ${fmt(p.average)}`) : 'No marks yet'}</div>
+                <div className="tags">
+                  <span className={`tag ${commentDone(data.sheets[st.id]) ? 'ok' : 'warn'}`}>{commentDone(data.sheets[st.id]) ? '✓ Comment' : 'Comment to write'}</span>
+                  <span className={`tag ${behaviourDone(data.sheets[st.id]) ? 'ok' : 'warn'}`}>{behaviourDone(data.sheets[st.id]) ? '✓ Behaviour' : 'Behaviour to rate'}</span>
+                </div>
               </div>
               {p.position && <div className="end"><b>{ordinal(p.position)}</b><div><span className={`tag ${p.grade === 'F' ? 'bad' : p.grade === 'A' ? 'ok' : ''}`}>{p.grade}</span></div></div>}
               <span className="chev">›</span>
@@ -156,7 +161,7 @@ export default function Results({ ctx }) {
           );
         })}
       </div>
-      <p className="hello">Tap a child to write their comment and behaviour.</p>
+      <p className="hello">Tap a child to write their comment and rate every behaviour; this step is done when every child has both.</p>
       <TeacherLine ctx={ctx} name={data.teacherName} />
       {busy && <p className="note">{busy}</p>}
       <button className="btn btn-primary fab" disabled={!!busy} onClick={downloadAll}>👁 Preview whole class (PDF)</button>
