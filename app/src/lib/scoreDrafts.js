@@ -85,6 +85,3 @@ export function isRetryable(error) {
 
 /** Wait before the next try: 3 s, 6 s, 12 s … up to a minute. */
 export const backoff = (tries) => Math.min(60_000, 3_000 * 2 ** Math.max(0, tries - 1));
-
-/** PostgREST filter: the exam is done for this child (a mark, a letter, or marked absent). */
-export const EXAM_DONE = 'exam.not.is.null,exam_grade.not.is.null,absent.cs.{exam}';

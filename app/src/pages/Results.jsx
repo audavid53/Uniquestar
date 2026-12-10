@@ -7,6 +7,7 @@ import TermPills from '../components/TermPills.jsx';
 import PdfPreview from '../components/PdfPreview.jsx';
 import { recall, remember } from '../lib/memory.js';
 import { leadTitle } from '../lib/teaching.js';
+import { StageBar, statusOf, useClassRows } from '../components/ClassStatus.jsx';
 
 const TERM_WORD = { '1st Term': 'FIRST TERM', '2nd Term': 'SECOND TERM', '3rd Term': 'THIRD TERM' };
 const n = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
@@ -24,6 +25,7 @@ export default function Results({ ctx }) {
   const setOpen = (st) => { remember(`child:${cls.id}`, st?.id ?? null); setOpenRaw(st); };
   const [busy, setBusy] = useState('');
   const [preview, setPreview] = useState(null); // { title, file, blob }
+  const [rows] = useClassRows(ctx);
 
   const load = useCallback(async () => {
     const [subs, studs, lead] = await Promise.all([
@@ -125,11 +127,14 @@ export default function Results({ ctx }) {
 
   if (!data) return <div className="loading">Loading…</div>;
   if (!data.students.length) return <div className="empty">No children in {cls.name} yet.</div>;
+  // the steps are for the current term: comments written here count straight away
+  const live = rows && term.id === currentTerm.id
+    ? { ...rows, commented: new Set(Object.entries(data.sheets).filter(([, r]) => r.comment?.trim()).map(([id]) => id)) } : rows;
   const order = [...data.students].sort((a, b) => (calc.perStudent[a.id].position ?? 1e9) - (calc.perStudent[b.id].position ?? 1e9));
 
   return (
     <>
-      <div className="stepbar"><b>Step 3 of 3</b> · Results &amp; comments</div>
+      <StageBar status={statusOf(ctx, live)} page="results" go={ctx.go} />
       <TermPills terms={terms} value={term.id} onChange={(id) => { setData(null); setTermId(id); }} />
       {calc && calc.ranked < data.students.length && <p className="hello">Some children still have no marks. <button className="link" onClick={() => ctx.go('scores')}>Go back to Enter scores</button></p>}
       <div className="summary">
