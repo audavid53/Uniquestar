@@ -27,6 +27,7 @@ export default function Admin({ ctx }) {
   const [section, setSection] = useState('requests');
   const [staff, setStaff] = useState(null);
   const [teacher, setTeacher] = useState(null);
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     const [l, p] = await Promise.all([
@@ -35,7 +36,9 @@ export default function Admin({ ctx }) {
     ]);
     if (l.error || p.error) return notify((l.error || p.error).message);
     // staff who left stay under Families & staff, not here
-    setLinks(l.data); setPeople(p.data.filter((x) => !x.left_on));
+    const current = p.data.filter((x) => !x.left_on);
+    setLinks(l.data); setPeople(current);
+    return current;
   }, [notify]);
   useEffect(() => { load(); }, [load]);
 
@@ -120,7 +123,8 @@ export default function Admin({ ctx }) {
 
       {section === 'teachers' && (
         <>
-          <p className="hello">Tap a teacher to set every class and subject they teach. Changes apply straight away.</p>
+          <p className="hello">Tap a teacher to change their name (as it prints on result sheets) and every class and subject they teach. Changes apply straight away.</p>
+          {ctx.isSuper && <button className="btn btn-soft" style={{ marginBottom: 10 }} onClick={() => setAdding(true)}>＋ Add a teacher</button>}
           <div className="card">
             {people.map((p) => {
               const rows = links.filter((l) => l.teacher_id === p.id && l.approved);
@@ -128,7 +132,7 @@ export default function Admin({ ctx }) {
                 <div key={p.id} className="row" onClick={() => setTeacher(p)}>
                   <div className="main">
                     <div className="name">{p.full_name || '(no name)'}</div>
-                    <div className="sub">{summary(rows, classes, subjects) || (p.role === 'admin' ? 'Administrator' : 'Not teaching anything yet')}</div>
+                    <div className="sub">{summary(rows, classes, subjects) || (p.role === 'admin' ? 'Administrator' : 'Not teaching anything yet')}{p.can_sign_in === false ? ' · no login yet' : ''}</div>
                   </div>
                   <span className="chev">›</span>
                 </div>
@@ -138,7 +142,9 @@ export default function Admin({ ctx }) {
         </>
       )}
       {teacher && <TeacherSheet person={teacher} rows={links.filter((l) => l.teacher_id === teacher.id)} classes={classes} subjects={subjects} notify={notify}
-        onClose={() => setTeacher(null)} onSaved={() => { setTeacher(null); load(); }} />}
+        canEdit={ctx.isSuper} onClose={() => setTeacher(null)} onSaved={() => { setTeacher(null); load(); }} />}
+      {adding && <AddTeacherSheet notify={notify} onClose={() => setAdding(false)}
+        onAdded={async (id) => { setAdding(false); const fresh = await load(); const p = fresh?.find((x) => x.id === id); if (p) setTeacher(p); }} />}
 
       {section === 'byclass' && <ByClass classes={classes} subjects={subjects} links={links} people={people} nameOf={nameOf} notify={notify} onChanged={load} />}
 
@@ -227,13 +233,26 @@ function StaffSheet({ person, notify, onClose, onSaved }) {
   );
 }
 
-/** Everything one teacher teaches, set by the admin in one go (approved straight away). */
-function TeacherSheet({ person, rows, classes, subjects, notify, onClose, onSaved }) {
+/**
+ * One teacher: their name and phone (a super admin can change them; the name prints on result
+ * sheets as written, in capitals), a login for an account made without one, and everything they
+ * teach, set in one go (approved straight away).
+ */
+function TeacherSheet({ person, rows, classes, subjects, notify, canEdit, onClose, onSaved }) {
   const [picked, setPicked] = useState(() => new Set(rows.map(keyOf)));
+  const [name, setName] = useState(person.full_name || '');
+  const [phone, setPhone] = useState(person.phone || '');
+  const [login, setLogin] = useState({ email: '', password: '' });
   const [busy, setBusy] = useState(false);
   const pending = rows.filter((r) => !r.approved).length;
+  const first = (person.full_name || '').split(' ').find((w) => !/^(MR|MRS|MISS|MS|DR)\.?$/i.test(w)) || '';
   async function save() {
+    if (canEdit && name.trim().length < 3) return notify("Type the teacher's name.");
     setBusy(true);
+    if (canEdit && (name.trim() !== (person.full_name || '') || phone.trim() !== (person.phone || ''))) {
+      const { error } = await supabase.from('profiles').update({ full_name: name.trim().replace(/\s+/g, ' '), phone: phone.trim() || null }).eq('id', person.id);
+      if (error) { setBusy(false); return notify(error.message); }
+    }
     const items = [...normalise(picked, classes)].map(parseKey);
     const { error } = await supabase.rpc('admin_set_assignments', { p_teacher: person.id, p_items: items });
     setBusy(false);
@@ -241,14 +260,79 @@ function TeacherSheet({ person, rows, classes, subjects, notify, onClose, onSave
     notify('Saved ✓');
     onSaved();
   }
+  async function giveLogin() {
+    setBusy(true);
+    const r = await supabase.functions.invoke('staff', { body: { action: 'set_login', person_id: person.id, email: login.email, password: login.password } });
+    setBusy(false);
+    const err = await functionError(r);
+    if (err) return notify(err);
+    notify(login.password ? 'Login added ✓ Give them the email and temporary password.' : 'Login added ✓ They set a password with “Forgot password” on the sign-in page.');
+    onSaved();
+  }
   return (
     <div className="sheet-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="sheet">
         <div className="grabber" />
         <div className="sheet-head sticky"><h3>{person.full_name || 'Teacher'}</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
-        <p className="hello">Tick what {person.full_name?.split(' ')[0] || 'they'} teach{person.full_name ? 'es' : ''}. Untick to take a class or subject away.{pending ? ` Saving also approves the ${pending} waiting.` : ''}</p>
+        {canEdit && (
+          <>
+            <label className="field"><span>Name, as it prints on result sheets (e.g. MRS. JOY OKAFOR)</span>
+              <input value={name} onChange={(e) => setName(e.target.value)} style={{ textTransform: 'uppercase' }} /></label>
+            <label className="field"><span>Phone</span><input inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
+            <p className="note">A class teacher's name prints as TEACHER on the class's result sheets (two class teachers print as “A / B”).</p>
+          </>
+        )}
+        {canEdit && person.can_sign_in === false && (
+          <details className="chips-box">
+            <summary>No login yet — give {first ? titleWord(first) : 'them'} a login</summary>
+            <label className="field"><span>Their email</span><input type="email" value={login.email} onChange={(e) => setLogin({ ...login, email: e.target.value })} /></label>
+            <label className="field"><span>Temporary password (optional, at least 8 characters)</span><input value={login.password} onChange={(e) => setLogin({ ...login, password: e.target.value })} autoComplete="off" /></label>
+            <p className="note">Without a password, they use “Forgot password” on the sign-in page with this email.</p>
+            <button className="btn btn-soft" disabled={busy || !login.email.trim()} onClick={giveLogin}>Give a login</button>
+          </details>
+        )}
+        <p className="hello">Tick what {first ? titleWord(first) : 'they'} teach{first ? 'es' : ''}. Untick to take a class or subject away.{pending ? ` Saving also approves the ${pending} waiting.` : ''}</p>
         <TeachPicker classes={classes} subjects={subjects} value={picked} onChange={setPicked} />
         <button className="btn btn-primary fab-in-sheet" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+    </div>
+  );
+}
+const titleWord = (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+
+/** A new teacher, added by a super admin: with an email they can sign in; without one, their name is ready for classes and results. */
+function AddTeacherSheet({ notify, onClose, onAdded }) {
+  const [f, setF] = useState({ full_name: '', phone: '', email: '', password: '' });
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  async function add() {
+    if (f.full_name.trim().length < 3) return notify("Type the teacher's name.");
+    setBusy(true);
+    const r = await supabase.functions.invoke('staff', { body: { action: 'create', ...f } });
+    setBusy(false);
+    const err = await functionError(r);
+    if (err) return notify(err);
+    notify(!f.email.trim() ? 'Teacher added ✓ (no login yet). Now tick what they teach.'
+      : f.password ? 'Teacher added ✓ Give them the email and temporary password. Now tick what they teach.'
+        : 'Teacher added ✓ They set a password with “Forgot password” on the sign-in page. Now tick what they teach.');
+    onAdded(r.data.id);
+  }
+  return (
+    <div className="sheet-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="sheet">
+        <div className="grabber" />
+        <div className="sheet-head"><h3>Add a teacher</h3><button className="x" onClick={onClose} aria-label="Close">✕</button></div>
+        <label className="field"><span>Name, as it prints on result sheets (e.g. MRS. JOY OKAFOR)</span>
+          <input value={f.full_name} onChange={set('full_name')} style={{ textTransform: 'uppercase' }} autoFocus /></label>
+        <label className="field"><span>Phone (optional)</span><input inputMode="tel" value={f.phone} onChange={set('phone')} /></label>
+        <label className="field"><span>Email, so they can sign in (optional)</span><input type="email" value={f.email} onChange={set('email')} /></label>
+        {f.email.trim() && (
+          <label className="field"><span>Temporary password (optional, at least 8 characters)</span><input value={f.password} onChange={set('password')} autoComplete="off" /></label>
+        )}
+        <p className="note">{f.email.trim()
+          ? (f.password ? 'They sign in with this email and password, then change the password under Profile.' : 'They sign in by tapping “Forgot password” on the sign-in page and setting their own password.')
+          : 'Without an email they cannot sign in yet, but their name can be given classes and prints on result sheets. Give them a login later.'}</p>
+        <button className="btn btn-primary" disabled={busy} onClick={add}>{busy ? 'Adding…' : 'Add teacher'}</button>
       </div>
     </div>
   );

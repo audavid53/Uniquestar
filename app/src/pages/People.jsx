@@ -291,8 +291,9 @@ function StaffSheet({ ctx, person, line, onClose, onSaved }) {
   const canLeave = person.id !== session.user.id && !person.super_admin;
 
   async function save() {
+    if (name.trim().length < 3) return notify('Type the name.');
     setBusy(true);
-    const { error } = await supabase.from('profiles').update({ full_name: name.trim() || null, phone: phone.trim() || null }).eq('id', person.id);
+    const { error } = await supabase.from('profiles').update({ full_name: name.trim().replace(/\s+/g, ' '), phone: phone.trim() || null }).eq('id', person.id);
     setBusy(false);
     if (error) return notify(error.message);
     notify('Saved ✓');
@@ -316,7 +317,7 @@ function StaffSheet({ ctx, person, line, onClose, onSaved }) {
       {person.phone && (
         <div className="card pad"><Contact label="Phone" name="" phone={person.phone} /></div>
       )}
-      <label className="field"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
+      <label className="field"><span>Name, as it prints on result sheets</span><input value={name} onChange={(e) => setName(e.target.value)} style={{ textTransform: 'uppercase' }} /></label>
       <label className="field"><span>Phone</span><input inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
       <button className="btn btn-primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
       {canLeave && (person.left_on
