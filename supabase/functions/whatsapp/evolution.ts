@@ -1,4 +1,4 @@
-// Evolution API (WhatsApp) client for the "uniquestar" instance.
+// Evolution API (WhatsApp) client for the Unique Star instance ("Unique Star" / "uniquestar").
 // Secrets: EVOLUTION_API_URL, EVOLUTION_API_KEY, EVOLUTION_INSTANCE.
 
 /**
@@ -28,10 +28,17 @@ export function baseUrl(raw: string | undefined): string {
 const base = () => baseUrl(Deno.env.get("EVOLUTION_API_URL"));
 const key = () => secretValue(Deno.env.get("EVOLUTION_API_KEY"), "EVOLUTION_API_KEY");
 export const instance = () => secretValue(Deno.env.get("EVOLUTION_INSTANCE"), "EVOLUTION_INSTANCE") || "uniquestar";
+/** An instance name compared loosely: "Unique Star", "unique-star" and "uniquestar" are the same. */
+export const sameInstance = (a: unknown, b: unknown) => {
+  const n = (v: unknown) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return n(a) === n(b);
+};
+/** The instance name as it goes in a URL path ("Unique Star" -> "Unique%20Star"). */
+const inst = () => encodeURIComponent(instance());
 
 export function configured(): string | null {
   if (!base() || !key()) return "WhatsApp is not set up yet: add EVOLUTION_API_URL and EVOLUTION_API_KEY to the Supabase function secrets.";
-  if (instance().toLowerCase() !== "uniquestar") return `The WhatsApp instance is "${instance()}". Messages must go through the Unique Star number (instance "uniquestar").`;
+  if (!sameInstance(instance(), "uniquestar")) return `The WhatsApp instance is "${instance()}". Messages must go through the Unique Star number (instance "Unique Star").`;
   return null;
 }
 
@@ -64,7 +71,7 @@ function failure(r: { status: number; data: any }) {
 }
 
 export async function connectionState(): Promise<string> {
-  const r = await call(`/instance/connectionState/${instance()}`);
+  const r = await call(`/instance/connectionState/${inst()}`);
   if (!r.ok) throw new Error(failure(r));
   return r.data?.instance?.state ?? r.data?.state ?? "unknown";
 }
@@ -72,8 +79,8 @@ export async function connectionState(): Promise<string> {
 export async function sendText(number: string, text: string): Promise<string | null> {
   const to = intlPhone(number);
   if (to.length < 11) throw new Error(`"${number}" is not a WhatsApp number`);
-  let r = await call(`/message/sendText/${instance()}`, { number: to, text });
-  if (r.status === 400 && !r.data?.key) r = await call(`/message/sendText/${instance()}`, { number: to, textMessage: { text } }); // Evolution v1
+  let r = await call(`/message/sendText/${inst()}`, { number: to, text });
+  if (r.status === 400 && !r.data?.key) r = await call(`/message/sendText/${inst()}`, { number: to, textMessage: { text } }); // Evolution v1
   if (!r.ok) throw new Error(failure(r));
   return r.data?.key?.id ?? null;
 }
@@ -82,9 +89,9 @@ export async function sendDocument(number: string, base64: string, fileName: str
   const to = intlPhone(number);
   if (to.length < 11) throw new Error(`"${number}" is not a WhatsApp number`);
   const mediatype = mimetype.startsWith("image/") ? "image" : "document";
-  let r = await call(`/message/sendMedia/${instance()}`, { number: to, mediatype, mimetype, caption, media: base64, fileName });
+  let r = await call(`/message/sendMedia/${inst()}`, { number: to, mediatype, mimetype, caption, media: base64, fileName });
   if (r.status === 400 && !r.data?.key) {
-    r = await call(`/message/sendMedia/${instance()}`, { number: to, mediaMessage: { mediatype, fileName, caption, media: base64 } });
+    r = await call(`/message/sendMedia/${inst()}`, { number: to, mediaMessage: { mediatype, fileName, caption, media: base64 } });
   }
   if (!r.ok) throw new Error(failure(r));
   return r.data?.key?.id ?? null;
@@ -93,20 +100,20 @@ export async function sendDocument(number: string, base64: string, fileName: str
 /** Ask Evolution to send incoming messages to our webhook. */
 export async function setWebhook(url: string) {
   const events = ["MESSAGES_UPSERT"];
-  let r = await call(`/webhook/set/${instance()}`, { webhook: { enabled: true, url, byEvents: false, base64: true, events } });
-  if (!r.ok) r = await call(`/webhook/set/${instance()}`, { enabled: true, url, webhook_by_events: false, webhook_base64: true, events });
+  let r = await call(`/webhook/set/${inst()}`, { webhook: { enabled: true, url, byEvents: false, base64: true, events } });
+  if (!r.ok) r = await call(`/webhook/set/${inst()}`, { enabled: true, url, webhook_by_events: false, webhook_base64: true, events });
   if (!r.ok) throw new Error(failure(r));
   return r.data;
 }
 
 export async function findWebhook(): Promise<string | null> {
-  const r = await call(`/webhook/find/${instance()}`);
+  const r = await call(`/webhook/find/${inst()}`);
   return r.ok ? (r.data?.url ?? r.data?.webhook?.url ?? null) : null;
 }
 
 /** One message the phone received, by its WhatsApp id (as the webhook would have sent it), or null. */
 export async function findMessage(id: string): Promise<any | null> {
-  const r = await call(`/chat/findMessages/${instance()}`, { where: { key: { id } } });
+  const r = await call(`/chat/findMessages/${inst()}`, { where: { key: { id } } });
   if (!r.ok) throw new Error(failure(r));
   // only the message asked for: a server that ignored the filter returns other messages
   return recordsOf(r.data).find((x: any) => x?.key?.id === id) ?? null;
@@ -125,7 +132,7 @@ export async function recentMessages(since: number, maxPages = 6): Promise<any[]
   const out: any[] = [];
   const where = { messageTimestamp: { gte: new Date(since * 1000).toISOString(), lte: new Date().toISOString() } };
   for (let page = 1; page <= maxPages; page++) {
-    const r = await call(`/chat/findMessages/${instance()}`, { where, page, offset: 100 });
+    const r = await call(`/chat/findMessages/${inst()}`, { where, page, offset: 100 });
     if (!r.ok) throw new Error(failure(r));
     const list = recordsOf(r.data);
     out.push(...list.filter((m) => sentAt(m) >= since));
@@ -138,7 +145,7 @@ export async function recentMessages(since: number, maxPages = 6): Promise<any[]
 
 /** The picture or PDF of an incoming message, when the webhook did not include it. */
 export async function mediaBase64(message: unknown): Promise<{ base64: string; mimetype: string } | null> {
-  const r = await call(`/chat/getBase64FromMediaMessage/${instance()}`, { message, convertToMp4: false });
+  const r = await call(`/chat/getBase64FromMediaMessage/${inst()}`, { message, convertToMp4: false });
   if (!r.ok || !r.data?.base64) return null;
   return { base64: r.data.base64, mimetype: r.data.mimetype ?? "application/octet-stream" };
 }

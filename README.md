@@ -74,7 +74,7 @@ Each term is judged by **when its fees were paid in full**, using the term's dat
 
 ### Payments sent on WhatsApp
 
-1. A parent sends a receipt (picture or PDF) or a message such as "I have paid 50k" to the school's WhatsApp number (Evolution API instance **uniquestar**).
+1. A parent sends a receipt (picture or PDF) or a message such as "I have paid 50k" to the school's WhatsApp number (Evolution API instance **Unique Star**).
 2. Gemini reads it: amount, date, method, reference, payer, and whether the money went to the school's account. The family is matched by WhatsApp number, then by surname. Possible duplicates are flagged.
 3. Clear cases go straight to the **proprietress on WhatsApp** with a summary and a link. Anything unsure waits under *Finance → WhatsApp payments* for the office to choose the family / fix the amount and press *Send to the proprietress*.
 4. The link (`#/confirm/<token>`, no login, valid 14 days) shows the receipt, the split, the balance before and after, and the **parent's confirmation message** built from the template. She can edit it, then **Confirm payment and send**: the payment is recorded as confirmed and the message goes from the school number to **both parents, one after the other** (the parent who sent the receipt first; each greeting uses their own name, e.g. *Good day, Mrs. Eyen.*). Or *This money has not come in*.
@@ -181,7 +181,7 @@ The `whatsapp` function is deployed with JWT verification off (it checks every c
 | --- | --- |
 | `EVOLUTION_API_URL` | Evolution API server address |
 | `EVOLUTION_API_KEY` | its API key |
-| `EVOLUTION_INSTANCE` | optional, defaults to `uniquestar` (no other instance is allowed) |
+| `EVOLUTION_INSTANCE` | the instance name, `Unique Star` (defaults to `uniquestar`; no other instance is allowed — case, spaces and dashes are ignored) |
 | `GEMINI_API_KEY` | Google AI Studio key |
 | `GEMINI_MODEL` | optional, defaults to `gemini-flash-latest` |
 

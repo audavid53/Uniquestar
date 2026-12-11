@@ -627,7 +627,7 @@ async function webhook(req: Request, url: URL) {
   if (!event) return json({ ok: true });
   const name = String(event.event ?? "").toLowerCase().replace(/_/g, ".");
   if (name !== "messages.upsert") return json({ ok: true, ignored: name });
-  if (event.instance && String(event.instance).toLowerCase() !== wa.instance().toLowerCase()) return json({ ok: true, ignored: "instance" });
+  if (event.instance && !wa.sameInstance(event.instance, wa.instance())) return json({ ok: true, ignored: "instance" });
   const items = Array.isArray(event.data) ? event.data : Array.isArray(event.data?.messages) ? event.data.messages : [event.data];
   const work = (async () => {
     for (const d of items) {

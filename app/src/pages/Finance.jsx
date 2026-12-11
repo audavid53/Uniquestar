@@ -889,7 +889,7 @@ function Settings({ ctx, settings, onClose, onSaved }) {
   }
   return (
     <Sheet title="Finance settings" onClose={onClose}>
-      <div className="section-title">WhatsApp ({status?.instance || 'uniquestar'})</div>
+      <div className="section-title">WhatsApp ({status?.instance || 'Unique Star'})</div>
       {!status ? <p className="note">Checking…</p> : (
         <div className="card pad">
           <div>WhatsApp: {status.whatsapp ? <span className="tag bad">{status.whatsapp}</span> : <span className={`tag ${status.state === 'open' ? 'ok' : 'warn'}`}>{status.state === 'open' ? 'connected' : status.state}</span>}</div>
