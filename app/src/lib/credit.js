@@ -4,15 +4,21 @@
 // Measures such as withholding privileges or a fee drive are for serious and persistent fee
 // defaults only, never for a small balance or a one-off delay from a family that has always paid.
 //
-// The score counts from the credit start term (1st Term 2026/2027, which ended on 3 December 2026).
-// Each term is judged by WHEN its fees were paid in full:
+// The fee policy: at least 60% of the fees before resumption, and the balance by the end of the
+// first month (a month after resumption, or the "Clear balance by" date in Finance settings when it
+// is later than resumption).
 //
-//   before resumption        1.00   (+5 bonus points)
-//   before the first test    0.85
-//   before the exams         0.70
-//   after the exams          0.55   (still by the last day of term)
-//   after the term ended     0.40
-//   not paid in full         0.30 x the share that was paid
+// The score counts from the credit start term (1st Term 2026/2027, which ended on 3 December 2026).
+// Each term is judged by WHEN its fees were paid in full, against the policy:
+//
+//   before resumption                                  1.00   (+5 bonus points)
+//   on policy: 60% before resumption, rest in month 1  0.85
+//   in full by the end of month 1, but under 60% at
+//     resumption (the first part of the policy missed) 0.70
+//   after the first month, before the exams            0.55   (outside the policy)
+//   after the exams, by the last day of term           0.45
+//   after the term ended                               0.35
+//   not paid in full                                   0.30 x the share that was paid
 //
 // The score (0-100) depends only on WHEN fees are paid, against the term's dates. Each part is shown
 // to staff with the reason behind it:
@@ -30,7 +36,8 @@
 //
 // Withholding privileges or a fee drive is within policy only for a Poor score AND a serious balance
 // (a quarter or more of what is due) AND a pattern: at least two of last term's debt still unpaid,
-// below 60% after resumption, two or more earlier terms not paid in full.
+// below 60% after resumption, the balance not paid by the end of the first month, two or more
+// earlier terms not paid in full.
 // Anything else needs a super admin's written reason.
 
 export const WEIGHTS = { history: 50, term: 50 };
@@ -43,25 +50,29 @@ export const BANDS = [
   { key: 'poor', min: 0, label: 'Poor', tone: 'bad' },
 ];
 
-/** Milestones of a term, in order, and the column holding each date. */
+/**
+ * Milestones of a term, in order, and the column holding each date. balance_due_on is the end of the
+ * first month (see balanceDueOn); a payment in full on that day still counts.
+ */
 export const MILESTONES = [
   { stage: 'before_resumption', date: 'starts_on', name: 'resumption' },
-  { stage: 'before_test', date: 'test_on', name: 'the first test' },
+  { stage: 'on_policy', date: 'balance_due_on', name: 'the end of the first month', inclusive: true },
   { stage: 'before_exam', date: 'exam_on', name: 'the exams' },
-  { stage: 'after_exam', date: 'ends_on', name: 'the last day of term' },
+  { stage: 'after_exam', date: 'ends_on', name: 'the last day of term', inclusive: true },
 ];
 export const STAGES = {
   before_resumption: { label: 'paid in full before resumption', short: 'Before resumption', value: 1 },
-  before_test: { label: 'paid in full before the first test', short: 'Before the first test', value: 0.85 },
-  before_exam: { label: 'paid in full before the exams', short: 'Before the exams', value: 0.7 },
-  after_exam: { label: 'paid in full after the exams', short: 'After the exams', value: 0.55 },
+  on_policy: { label: 'paid on policy (60% before resumption, the rest within the first month)', short: 'On policy (60% before resumption, rest in month 1)', value: 0.85 },
+  by_first_month: { label: 'paid in full within the first month, but less than 60% before resumption', short: 'Within month 1, under 60% at resumption', value: 0.7 },
+  before_exam: { label: 'paid in full after the first month, before the exams', short: 'After month 1, before the exams', value: 0.55 },
+  after_exam: { label: 'paid in full after the exams', short: 'After the exams', value: 0.45 },
   after_resumption: { label: 'paid in full after resumption', short: 'After resumption', value: 0.65 },
   cleared: { label: 'paid in full (date not known)', short: 'Paid in full, date not known', value: 0.7 },
-  late: { label: 'paid in full after the term ended', short: 'After the term ended', value: 0.4 },
+  late: { label: 'paid in full after the term ended', short: 'After the term ended', value: 0.35 },
   not_cleared: { label: 'not paid in full', short: 'Not paid in full', value: 0.3 },
 };
 /** What the bursar can record for a term whose payments are not in the app. */
-export const RECORD_STAGES = ['before_resumption', 'before_test', 'before_exam', 'after_exam', 'late', 'not_cleared'];
+export const RECORD_STAGES = ['before_resumption', 'on_policy', 'by_first_month', 'before_exam', 'after_exam', 'late', 'not_cleared'];
 export const NEUTRAL_HISTORY = 0.7; // no earlier term on record: the benefit of the doubt
 /** Before resumption nobody is late: the term part starts here and rises with each payment. */
 export const BEFORE_RESUMPTION_FLOOR = 0.7;
@@ -70,6 +81,32 @@ export const AFTER_RESUMPTION_FLOOR = 0.5;
 export const SERIOUS_BALANCE_PCT = 25;
 export const MIN_TERMS_FOR_EXCELLENT = 2;
 export const RESUME_PCT = 60;
+
+/** The day a month after this one ("6 January" -> "6 February"; 31 January -> 28 February). */
+export function monthAfter(d) {
+  const x = day(d);
+  const want = x.getMonth() + 1;
+  x.setMonth(want);
+  if (x.getMonth() !== (want % 12)) x.setDate(0); // a shorter month: its last day
+  return iso(x);
+}
+/**
+ * The end of the first month, when the balance is due: the term's own date if set, else the
+ * "Clear balance by" date when it is later than resumption, else a month after resumption.
+ */
+export function balanceDueOn(term = {}, payoffDate = null) {
+  if (term.balance_due_on) return term.balance_due_on;
+  if (!term.starts_on) return null;
+  if (payoffDate && day(payoffDate) > day(term.starts_on)) return String(payoffDate).slice(0, 10);
+  return monthAfter(term.starts_on);
+}
+const withDue = (term = {}) => (term.balance_due_on || !term.starts_on ? term : { ...term, balance_due_on: balanceDueOn(term) });
+/** The share of what was due that had been paid before resumption. */
+export function shareBefore(due, payments = [], term = {}) {
+  if (!term.starts_on || num(due) <= 0) return 0;
+  const paid = payments.filter((p) => day(p.paid_on) < day(term.starts_on)).reduce((a, p) => a + num(p.amount), 0);
+  return clamp01(paid / num(due));
+}
 
 export const ACTIONS = {
   reminder: { label: 'Friendly reminder', severe: false, minBand: null },
@@ -81,6 +118,7 @@ export const ACTIONS = {
 };
 
 const num = (v) => (v === null || v === undefined || v === '' ? 0 : Number(v) || 0);
+const iso = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 const day = (d) => { const x = new Date(typeof d === 'string' ? `${d.slice(0, 10)}T00:00:00` : d); x.setHours(0, 0, 0, 0); return x; };
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const TERM_ORDER = ['1st Term', '2nd Term', '3rd Term'];
@@ -95,24 +133,32 @@ export function bandOf(score) {
 }
 const bandRank = (key) => BANDS.length - 1 - BANDS.findIndex((b) => b.key === key); // poor 0 .. excellent 3
 
-/** The stage a payment in full on this day reaches. Milestones without a date are skipped. */
-export function stageOn(term = {}, on) {
+/**
+ * The stage a payment in full on this day reaches. Milestones without a date are skipped.
+ * @param pctBefore the share of the fees (0-1) paid before resumption: within the first month,
+ *                  60% or more is on policy, less is not
+ */
+export function stageOn(term = {}, on, pctBefore = 0) {
+  const t = withDue(term);
   const d = day(on);
   for (const m of MILESTONES) {
-    const when = term[m.date];
+    const when = t[m.date];
     if (!when) continue;
-    if (m.stage === 'after_exam' ? d <= day(when) : d < day(when)) return m.stage;
+    if (m.inclusive ? d <= day(when) : d < day(when)) {
+      return m.stage === 'on_policy' && pctBefore * 100 < RESUME_PCT - 1e-9 ? 'by_first_month' : m.stage;
+    }
   }
-  if (term.ends_on) return 'late';
-  return term.starts_on ? 'after_resumption' : 'cleared';
+  if (t.ends_on) return 'late';
+  return t.starts_on ? 'after_resumption' : 'cleared';
 }
 
-/** The next milestone not yet passed on this day: { name, date } or null. */
+/** The next milestone not yet passed on this day: { name, on } or null. */
 export function nextMilestone(term = {}, today = new Date()) {
+  const t = withDue(term);
   const d = day(today);
   for (const m of MILESTONES) {
-    const when = term[m.date];
-    if (when && d < day(when)) return { ...m, on: when };
+    const when = t[m.date];
+    if (when && (m.inclusive ? d <= day(when) : d < day(when))) return { ...m, on: when };
   }
   return null;
 }
@@ -138,7 +184,7 @@ export function termOutcome(bill, payments = [], term = {}) {
   const paid = num(bill.paid);
   if (paid >= due) {
     const on = clearedOn(due, payments);
-    const stage = on ? stageOn(term, on) : 'cleared';
+    const stage = on ? stageOn(term, on, shareBefore(due, payments, term)) : 'cleared';
     return { stage, value: STAGES[stage].value, share: 1 };
   }
   const share = clamp01(paid / due);
@@ -155,15 +201,23 @@ export function currentTermValue(row, payments = [], term = {}, today = new Date
   const due = num(row?.total_due);
   if (!row || due <= 0) return { stage: null, value: 1, cleared: true, reason: 'Nothing to pay this term' };
   const paid = num(row.paid);
+  const before = shareBefore(due, payments, term);
   if (paid >= due) {
     const on = clearedOn(due, payments);
-    const stage = on ? stageOn(term, on) : 'cleared';
+    const stage = on ? stageOn(term, on, before) : 'cleared';
     return { stage, value: STAGES[stage].value, cleared: true, reason: STAGES[stage].label[0].toUpperCase() + STAGES[stage].label.slice(1) };
   }
   const share = clamp01(paid / due);
-  const reach = stageOn(term, today);
+  const beforeResumption = term.starts_on && day(today) < day(term.starts_on);
+  // before resumption, what is paid by then counts towards the 60%
+  const reach = stageOn(term, today, beforeResumption ? share : before);
   const next = nextMilestone(term, today);
-  const when = next ? ` — paying in full before ${next.name} (${shortDate(next.on)}) scores ${next.stage === 'before_resumption' ? 'highest, with bonus points' : 'higher'}` : '';
+  const when = !next ? ''
+    : next.stage === 'before_resumption'
+      ? ` — paying in full before resumption (${shortDate(next.on)}) scores highest, with bonus points; at least ${RESUME_PCT}% is the policy`
+      : next.stage === 'on_policy'
+        ? ` — the balance is due by ${shortDate(next.on)} (end of the first month)${before * 100 < RESUME_PCT ? `; under ${RESUME_PCT}% was paid before resumption` : ''}`
+        : ` — the balance was due by the end of the first month; paying in full before ${next.name} (${shortDate(next.on)}) scores higher`;
   const value = reach === 'before_resumption'
     ? BEFORE_RESUMPTION_FLOOR + (1 - BEFORE_RESUMPTION_FLOOR) * share
     : (reach === 'late' ? STAGES.not_cleared.value : STAGES[reach].value) * (AFTER_RESUMPTION_FLOOR + (1 - AFTER_RESUMPTION_FLOOR) * share);
@@ -220,6 +274,8 @@ export function creditScore({ current = null, term = {}, past = [], payments = [
   const persistent = [];
   if (left > 0) persistent.push("last term's fees still unpaid");
   if (current && resumed && num(current.pct_paid) < RESUME_PCT) persistent.push(`below ${RESUME_PCT}% after resumption`);
+  const dueBy = balanceDueOn(term);
+  if (current && dueBy && day(today) > day(dueBy) && num(balance) > 0) persistent.push('balance not paid by the end of the first month');
   if (unpaidTerms >= 2) persistent.push(`${unpaidTerms} earlier terms not paid in full`);
   const why = [];
   if (band.key !== 'poor') why.push(`the score is ${band.label} (${score}); serious measures are only for a Poor score`);
@@ -227,7 +283,7 @@ export function creditScore({ current = null, term = {}, past = [], payments = [
   if (persistent.length < 2) {
     why.push(persistent.length
       ? `only one sign of default (${persistent[0]}) — a pattern needs two`
-      : 'there is no pattern of default (unpaid debt from last term, below 60% after resumption, repeated unpaid terms)');
+      : 'there is no pattern of default (unpaid debt from last term, below 60% after resumption, balance not paid by the end of the first month, repeated unpaid terms)');
   }
   const severeAllowed = why.length === 0;
 
@@ -265,8 +321,9 @@ export function guidance(credit, balance) {
  */
 export function termWithDates(term, settings = {}, feesTermId = null) {
   if (!term) return {};
-  if (term.id === feesTermId && settings?.resumption_date) return { ...term, starts_on: settings.resumption_date };
-  return term;
+  if (term.id !== feesTermId) return term;
+  const t = settings?.resumption_date ? { ...term, starts_on: settings.resumption_date } : term;
+  return t.starts_on ? { ...t, balance_due_on: balanceDueOn(t, settings?.payoff_date) } : t;
 }
 
 /**

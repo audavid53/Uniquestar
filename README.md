@@ -48,15 +48,18 @@ Measures such as **withholding privileges** or a **fee drive** are for serious a
 
 Every family that owes shows a **★ score** (0–100) in the lists, and a banner at the top of the family with what staff should do. The **★ Credit score** tab explains it.
 
-Each term is judged by **when its fees were paid in full**, using the term's dates (Admin → Terms: *Resumption*, *First test*, *Exams begin*, *Last day*; for the term being collected, the resumption date in Finance settings):
+**Fee policy:** at least **60%** of the fees **before resumption**, and the **balance by the end of the first month** (a month after resumption, e.g. 6 January → 6 February; or the *Clear balance by* date in Finance settings when it is later than resumption).
+
+Each term is judged by **when its fees were paid in full**, against the policy, using the term's dates (Admin → Terms: *Resumption*, *Exams begin*, *Last day*; for the term being collected, the resumption date in Finance settings):
 
 | Paid in full | Counts as |
 | --- | --- |
 | before resumption | 100% **+ 5 bonus points** |
-| before the first test | 85% |
-| before the exams | 70% |
-| after the exams (by the last day) | 55% |
-| after the term ended | 40% |
+| on policy: 60% or more before resumption, the rest within the first month | 85% |
+| within the first month, but under 60% before resumption | 70% |
+| after the first month, before the exams (outside the policy) | 55% |
+| after the exams (by the last day) | 45% |
+| after the term ended | 35% |
 | not paid in full | 30% × the share paid |
 
 The score depends **only on when fees are paid**. Promises to pay stay in the History tab as notes for the office; they do not change the score.
@@ -70,9 +73,9 @@ The score depends **only on when fees are paid**. Promises to pay stay in the Hi
 **80+ Excellent** (needs two terms on record; the term being collected counts once paid) · **65–79 Good** · **45–64 Fair** · **below 45 Poor**.
 
 * Excellent / Good: reminders and payment plans only. Fair: a call or meeting first, then a final notice.
-* Withholding privileges or a fee drive is **within policy only** when the score is Poor **and** the balance is 25% or more of the fees **and** there is a pattern: at least two of: last term's fees unpaid, below 60% after resumption, two or more earlier terms not paid. Those families are listed under **⚠ Serious default**.
+* Withholding privileges or a fee drive is **within policy only** when the score is Poor **and** the balance is 25% or more of the fees **and** there is a pattern: at least two of: last term's fees unpaid, below 60% after resumption, the balance not paid by the end of the first month, two or more earlier terms not paid. Those families are listed under **⚠ Serious default**.
 * **Record an action** logs reminders, calls, payment plans, final notices and serious measures with the score at the time. An action outside the policy is refused unless a **super admin** writes the reason (checked in the database too); the log can only be deleted by a super admin.
-* **Messages** mention the score gently with `{{credit_note}}` (in the fees reminder, breakdown, end-of-term packet and payment confirmation), e.g. *Thank you for paying before resumption. This commitment helps us plan better and attracts bonus points to your credit score, so should you ever fall short in future, your wards will be given more grace.* — or, while something is owed, an encouragement to pay before resumption (or before the first test / exams) to keep a good credit score.
+* **Messages** mention the score gently with `{{credit_note}}` (in the fees reminder, breakdown, end-of-term packet and payment confirmation), e.g. *Thank you for paying before resumption. This commitment helps us plan better and attracts bonus points to your credit score, so should you ever fall short in future, your wards will be given more grace.* — or, while something is owed, the policy date: pay in full before resumption for bonus points, or the balance by the end of the first month; once that date has passed, that the balance was due by then.
 * **Results ready** messages (below) introduce the score to each family once a term.
 
 ### Payments sent on WhatsApp
@@ -98,12 +101,15 @@ A growing library of message types (fees packet, fees breakdown, payment confirm
 
 **Send** → choose who (everyone, owing, owe last term, below 60%, a class, or picked families; both parents by default, or the main parent only) → review and edit every draft → send a sample to the proprietress → send. Messages go one at a time through Evolution API and are logged under *History*.
 
-**📄 Results** (super admins, or an administrator with the finance duty): every class with how many results are **ready**, **sent** and **not ready yet**. A result is ready when it has every mark, the child's details (photo, reg. no, family, parents' WhatsApp), the comment and the behaviour ratings. Tap a class to see the ready children (and why the others are not ready), preview each message, send a sample to the proprietress, then **Send**: each family gets the *Results ready* message with the child's result sheet PDF, mother first, then father, each greeted by name. Sends are spaced by **random pauses** (35–95 s between families, 6–18 s between the two parents) so the school's number is not flagged; keep the page open, and *Stop* any time. Each result is logged (`result_notices`) so it is never sent twice.
+**📄 Results** (super admins, or an administrator with the finance duty), **family by family**: every family with at least one result **ready**, the children ready and those **to follow**. A result is ready when it has every mark, the child's details (photo, reg. no, family, parents' WhatsApp), the comment and the behaviour ratings. Preview each message, send a sample to the proprietress (a family with several children or one to follow, when there is one), then **Send**: each family gets **one** *Results ready* message with the result sheet PDF of **every** ready child, mother first, then father, each greeted by name. Children whose results are not ready yet are named (`{{pending_note}}`: *Ada's result is not ready yet. We will send it to you as soon as it is ready.*); once ready, the family appears again and gets a follow-up message with those sheets. *Waiting for results* lists families with nothing ready yet. Sends are spaced by **random pauses** (35–95 s between families, 6–18 s between the two parents) so the school's number is not flagged; keep the page open, and *Stop* any time. Each result is logged (`result_notices`) so it is never sent twice.
 
-The family's **first** results message of the term also carries the credit score part (later children's messages in the same family leave it out):
+Placeholders: `{{children_results}}` (*Emmanuel (Nursery 2) and Ada (Primary 3)*), `{{result_word}}` (result / results), `{{sheet_word}}` (result sheet / result sheets), `{{pending_note}}`.
+
+The family's **first** results message of the term also carries the fee policy and the credit score part (a follow-up message leaves it out):
+* `{{looking_ahead}}` — *Looking ahead to Second Term*: the resumption date and the fee policy (60% before resumption, the balance by the end of the first month, with the dates).
 * `{{credit_thanks}}` — only for families that paid a term in full before resumption and have a Good or Excellent score: thanks them and says they have a good credit score (never the number).
-* `{{credit_intro}}` — introduces the score: fair to everyone, families with a good score are shown grace during fee drives; paying before resumption keeps it high, paying late (before the exams or after) can affect it.
-* `{{credit_nudge}}` — only while the fees term is owed: pay in full before resumption (with the date) to keep the score high, or, after resumption, before the next test / exams.
+* `{{credit_intro}}` — introduces the score: a high score through timely payments earns priority and grace should a difficulty arise; paying in full before resumption scores highest, paying on policy keeps a good score, any payment outside the policy lowers it. Nothing in it reads as if paying during the exams were allowed.
+* `{{credit_nudge}}` — only while the fees term is owed: before resumption, at least 60% before resumption and the balance by the end of the first month (or, with 60% already paid, the balance by then); after resumption, the balance by the end of the first month; after that, that the balance was due and should be paid as soon as possible.
 
 ## Families & staff
 

@@ -3,7 +3,7 @@
 // value is left out, so lines such as "Discount — {{discount}}" disappear when there is none.
 
 import { TERM_WORDS } from './fees.js';
-import { nextMilestone } from './credit.js';
+import { RESUME_PCT, balanceDueOn } from './credit.js';
 
 export const PLACEHOLDERS = {
   parent_name: 'Mr./Mrs. and surname, e.g. Mrs. Okafor',
@@ -36,48 +36,92 @@ export const PLACEHOLDERS = {
   balance_paragraph: 'Balance sentence after a payment (payment confirmation)',
   commitment_sentence: 'Encouragement to pay the rest before resumption; left out when fully paid (payment confirmation)',
   credit_note: 'A gentle word about the credit score: thanks for paying before resumption (bonus points, more grace in future), or a nudge to pay early to keep a good score',
-  child_name: "The child's name (results message)",
-  class_name: "The child's class (results message)",
+  children_results: 'The children whose results are in this message, with their classes, e.g. Emmanuel (Nursery 2) and Ada (Primary 3) (results message)',
+  child_name: "The children's first names (results message)",
+  class_name: "Their classes (results message)",
+  result_word: '"result" or "results" (results message)',
+  sheet_word: '"result sheet" or "result sheets" (results message)',
+  pending_note: "Children of the family whose results are not ready yet, and that they will follow; left out when none (results message)",
   result_term: 'The term of the result, e.g. First Term (results message)',
+  looking_ahead: 'Resumption date and the fee policy for the coming term (results message; first message of the term only)',
+  balance_due_date: 'End of the first month, when the balance is due',
   credit_thanks: 'Thanks for paying before resumption and "you have a good credit score" (results message; first message of the term, families who paid before resumption only)',
   credit_intro: 'What the parent credit score is (results message; first message of the term only)',
-  credit_nudge: 'When to pay this term to keep a good credit score (results message; first message of the term, families still owing)',
+  credit_nudge: 'What this family should pay and by when, by the fee policy (results message; first message of the term, families still owing)',
 };
 
-/** What the parent credit score is, in the results message. No numbers. */
-export const CREDIT_INTRO = [
-  '*Introducing our parent credit score*',
-  'To make our system fair, we have introduced a parent credit score, so that parents with a good credit score can be shown grace during fee drives.',
-  "To support the school's planning, parents who pay before resumption will maintain a high credit score, while paying late, before the exams or after, can affect your credit score.",
-];
+/** What the parent credit score is, in the results message. No numbers, and no hint that paying late is allowed. */
+export function creditIntro(dueBy) {
+  return [
+    '*Parent Credit Score*',
+    'To help us plan effectively and reward consistent support, we have introduced a Parent Credit Score. Parents who keep a high score through timely payments will receive priority consideration and grace should an unexpected difficulty ever arise.',
+    `Paying in full before resumption earns the highest score. Paying at least ${RESUME_PCT}% before resumption and the balance by ${dueBy ? longDate(dueBy) : 'the end of the first month'}, as our fee policy requires, keeps a good score. Any payment outside the fee policy lowers the score.`,
+  ];
+}
+/** Resumption and the fee policy for the coming term, in the results message. */
+export function lookingAhead({ termName = '', resumption, dueBy }) {
+  if (!resumption) return [];
+  return [
+    `*Looking ahead to ${termName || 'next term'}*`,
+    `- *Resumption date:* ${longDate(resumption)}`,
+    `- *Fee policy:* at least ${RESUME_PCT}% of the fees before resumption, and the balance by ${dueBy ? longDate(dueBy) : 'the end of the first month'}.`,
+  ];
+}
 
 /**
  * The credit part of a results message (never the score itself).
  * @param credit   the family's creditScore() for the term being collected, or null
  * @param balance  what the family still owes for that term
+ * @param pct      the share of that term's fees paid so far (0-100)
  * @param feesTerm that term, with its dates; resumption: its resumption date
+ * @param payoff   the "Clear balance by" date in Finance settings (used when later than resumption)
  * @param first    true for the family's first results message this term: only that one carries it
  */
-export function resultCreditVars({ credit, balance, feesTerm = {}, resumption, termName = '', first = true, today = new Date() }) {
-  if (!first) return { credit_thanks: '', credit_intro: '', credit_nudge: '' };
+export function resultCreditVars({ credit, balance, pct = 0, feesTerm = {}, resumption, payoff = null, termName = '', first = true, today = new Date() }) {
+  if (!first) return { credit_thanks: '', credit_intro: '', credit_nudge: '', looking_ahead: '' };
+  const dueBy = balanceDueOn({ ...feesTerm, starts_on: resumption || feesTerm.starts_on }, payoff);
   // paid a term in full before resumption (this one or an earlier one), and the score is good
   const early = !!credit && credit.bonus > 0 && ['good', 'excellent'].includes(credit.band.key);
-  const owes = Number(balance) > 0;
+  const fees = `${termName ? `${termName} ` : ''}fees`;
   let nudge = '';
-  if (owes) {
-    const before = resumption && dayOf(today) < dayOf(resumption);
-    if (before) nudge = `${termName ? `${termName} fees: p` : 'P'}aying in full before resumption on ${longDate(resumption)} will keep your credit score high.`;
-    else {
-      const next = nextMilestone({ ...feesTerm, starts_on: null }, today);
-      nudge = next && next.stage !== 'after_exam'
-        ? `Please complete your ${termName ? `${termName} ` : ''}fees before ${next.name} on ${longDate(next.on)} to keep a good credit score.`
-        : `Please complete your ${termName ? `${termName} ` : ''}fees as soon as possible to keep a good credit score.`;
+  if (Number(balance) > 0) {
+    if (resumption && dayOf(today) < dayOf(resumption)) {
+      nudge = Number(pct) >= RESUME_PCT
+        ? `Thank you for the payment towards your ${fees}. Please pay the balance by ${longDate(dueBy)}; completing it before resumption keeps your score at its highest.`
+        : `Your ${fees}: please pay at least ${RESUME_PCT}% before resumption on ${longDate(resumption)} and the balance by ${longDate(dueBy)}. Paying in full before resumption keeps your score at its highest.`;
+    } else if (dueBy && dayOf(today) <= dayOf(dueBy)) {
+      nudge = `Please complete your ${fees} by ${longDate(dueBy)}, as our fee policy requires, to keep a good credit score.`;
+    } else {
+      nudge = `Your ${fees} balance was due by ${longDate(dueBy) || 'the end of the first month'}. Please complete it as soon as possible to protect your credit score.`;
     }
   }
   return {
     credit_thanks: early ? 'Thank you for paying your fees before resumption. Your commitment helps us plan better, and you have a good credit score.' : '',
-    credit_intro: CREDIT_INTRO.join('\n'),
+    credit_intro: creditIntro(dueBy),
     credit_nudge: nudge,
+    looking_ahead: lookingAhead({ termName, resumption: resumption || feesTerm.starts_on, dueBy }),
+  };
+}
+
+/**
+ * The results part of a results message for one family: every child whose result goes now, and a
+ * word about the ones still to come.
+ * @param ready   [{ name, className }] children whose result sheets are attached
+ * @param pending [{ name }] children of the family whose results are not ready yet
+ */
+export function resultsVars(ready = [], pending = []) {
+  const first = (k) => titleCase(String(k.name || '').split(/\s+/)[0]);
+  const many = ready.length > 1;
+  const later = pending.map(first);
+  return {
+    children_results: joinAnd(ready.map((k) => `${first(k)}${k.className ? ` (${k.className})` : ''}`)),
+    child_name: joinAnd(ready.map(first)),
+    class_name: joinAnd([...new Set(ready.map((k) => k.className).filter(Boolean))]),
+    result_word: many ? 'results' : 'result',
+    sheet_word: many ? 'result sheets' : 'result sheet',
+    pending_note: later.length
+      ? `${joinAnd(later)}'s ${later.length > 1 ? 'results are' : 'result is'} not ready yet. We will send ${later.length > 1 ? 'them' : 'it'} to you as soon as ${later.length > 1 ? 'they are' : 'it is'} ready.`
+      : '',
   };
 }
 
@@ -87,7 +131,7 @@ const dayOf = (d) => { const x = new Date(typeof d === 'string' ? `${d.slice(0, 
  * One or two sentences about the parent credit score, kept vague (no numbers).
  * @param balance    what is still owed after any payment
  * @param resumption the resumption date of the term being collected
- * @param term       that term with its dates (first test, exams, last day), when known
+ * @param term       that term with its dates (exams, last day), when known
  * @param on         the day it is about: today, or the day of the payment
  * @param wards      "ward" or "wards"
  * @param afterPayment true in a payment confirmation
@@ -103,9 +147,9 @@ export function creditNote({ balance, resumption, term = {}, on = new Date(), wa
   if (before) {
     return `${afterPayment ? 'Completing your payment' : 'Paying in full'} before resumption on ${longDate(resumption)} helps us plan better and attracts bonus points to your credit score, ${grace}.`;
   }
-  const next = nextMilestone({ ...term, starts_on: null }, on);
-  if (next && next.stage !== 'after_exam') return `Please pay the balance before ${next.name} on ${longDate(next.on)} to maintain a good credit score.`;
-  return 'Please pay the balance as soon as possible to maintain a good credit score.';
+  const dueBy = balanceDueOn({ ...term, starts_on: resumption || term.starts_on });
+  if (dueBy && dayOf(on) <= dayOf(dueBy)) return `Please pay the balance by ${longDate(dueBy)}, as our fee policy requires, to maintain a good credit score.`;
+  return `The balance was due by ${dueBy ? longDate(dueBy) : 'the end of the first month'}. Please pay it as soon as possible to maintain a good credit score.`;
 }
 const wardsOf = (n) => (n > 1 ? 'wards' : 'ward');
 
@@ -194,6 +238,7 @@ export function familyVars({ family, to, children = [], calc, term, previousTerm
     session: term?.session || '',
     resumption_date: longDate(settings.resumption_date),
     payoff_date: longDate(settings.payoff_date || settings.resumption_date),
+    balance_due_date: longDate(balanceDueOn({ ...(term || {}), starts_on: settings.resumption_date || term?.starts_on }, settings.payoff_date)),
     accountant_phone: settings.accountant_phone || '',
     bank_name: settings.bank_name || '', bank_account: settings.bank_account || '', account_name: settings.account_name || '',
     attachment_list: attachments.map((a, i) => `${i + 1}. ${a}`),

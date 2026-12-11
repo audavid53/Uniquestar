@@ -135,7 +135,7 @@ export default function CreditPanel({ ctx, row, credit, onChanged }) {
           ))}
         </>
       )}
-      <p className="note">The score depends only on when fees are paid in full: before resumption scores highest and earns {BONUS_PER_TERM} bonus points a term; then before the first test, before the exams, after the exams. Promises to pay are notes for the office and do not change it.</p>
+      <p className="note">The score depends only on when fees are paid in full, against the fee policy (at least 60% before resumption, the balance by the end of the first month): before resumption scores highest and earns {BONUS_PER_TERM} bonus points a term; then on policy; then within the first month but under 60% at resumption; then after the first month, after the exams. Promises to pay are notes for the office and do not change it.</p>
       <p className="note">Serious measures need a Poor score, a balance of {SERIOUS_BALANCE_PCT}% or more of the fees, and a pattern of default.</p>
     </>
   );
