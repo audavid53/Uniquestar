@@ -18,8 +18,8 @@ import People from './pages/People.jsx';
 import { HEADS } from './roles.js';
 import { flush, pendingCount, startScoreSync } from './lib/scoreQueue.js';
 import { assignmentsFrom, leadTitle } from './lib/teaching.js';
-import { EXAM_DONE } from './lib/scoreDrafts.js';
-import { classProgress, pageForClass } from './lib/classProgress.js';
+import { classProgress, fetchAll, pageForClass } from './lib/classProgress.js';
+import { KID_FIELDS, SCORE_FIELDS } from './components/ClassStatus.jsx';
 
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -260,7 +260,9 @@ function ClassDock({ assignments, current, progress, onPick }) {
               <li key={a.cls.id} role="option" aria-selected={on}>
                 <button className={on ? 'on' : ''} onClick={() => { setOpen(false); if (!on) onPick(a); }}>
                   <b>{a.cls.name}</b>
-                  <small>{a.full ? leadTitle(a.cls) : 'Subject teacher'}</small>
+                  <small>{a.full ? leadTitle(a.cls) : 'Subject teacher'}
+                    {q?.steps && <span className="mini-steps" aria-label="Steps 1 to 3">{q.steps.map((ok, i) => <i key={i} className={ok ? 'ok' : ''}>{ok ? '✓' : i + 1}</i>)}</span>}
+                  </small>
                   <span className={`tag ${q?.done ? 'ok' : q ? 'warn' : ''}`}>{q ? `${q.done ? '✓ ' : ''}${q.label}` : '…'}</span>
                 </button>
               </li>
@@ -281,18 +283,18 @@ function useClassProgress(state, assignments, page, classId) {
     let live = true;
     (async () => {
       const ids = assignments.map((a) => a.cls.id);
+      // the whole school's marks run to thousands of rows: read them page by page (one answer stops at 1,000)
       const [st, sc, sh] = await Promise.all([
-        supabase.from('students').select('id, class_id').eq('active', true).in('class_id', ids),
-        supabase.from('scores').select('student_id, subject_id').eq('term_id', term.id).or(EXAM_DONE),
-        supabase.from('result_sheets').select('student_id, comment').eq('term_id', term.id).not('comment', 'is', null),
+        fetchAll(() => supabase.from('students').select(`class_id, ${KID_FIELDS}`).eq('active', true).in('class_id', ids).order('id')),
+        fetchAll(() => supabase.from('scores').select(SCORE_FIELDS).eq('term_id', term.id).order('id')),
+        fetchAll(() => supabase.from('result_sheets').select('id, student_id, comment, traits').eq('term_id', term.id).order('id')),
       ]);
       if (!live || st.error || sc.error || sh.error) return;
-      const exams = new Set(sc.data.map((r) => `${r.student_id}|${r.subject_id}`));
-      const commented = new Set(sh.data.filter((r) => r.comment?.trim()).map((r) => r.student_id));
+      const sheets = Object.fromEntries(sh.data.map((r) => [r.student_id, r]));
       const next = {};
       for (const a of assignments) {
-        const kids = st.data.filter((k) => k.class_id === a.cls.id).map((k) => k.id);
-        next[a.cls.id] = classProgress(a, kids, state.subjects, exams, commented);
+        const kids = st.data.filter((k) => k.class_id === a.cls.id);
+        next[a.cls.id] = classProgress(a, kids, state.subjects, sc.data, sheets);
       }
       setProgress(next);
     })();

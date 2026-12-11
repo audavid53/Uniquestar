@@ -20,8 +20,6 @@ export function CreditBanner({ credit, balance, onOpen }) {
   );
 }
 
-const fmtDay = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-const PROMISE = { kept: ['Kept', 'ok'], broken: ['Broken', 'bad'], pending: ['Not yet due', ''] };
 
 export default function CreditPanel({ ctx, row, credit, onChanged }) {
   const { notify, isSuper } = ctx;
@@ -110,18 +108,6 @@ export default function CreditPanel({ ctx, row, credit, onChanged }) {
       ))}
       <button className="btn btn-soft" disabled={busy || (!allowed && !isSuper)} onClick={record}>Record action</button>
 
-      {credit.promises.length > 0 && (
-        <>
-          <div className="section-title">Promises</div>
-          <table className="mini-table"><tbody>
-            {credit.promises.map((p) => (
-              <tr key={p.id}><td>{p.promised_amount ? naira(p.promised_amount) : 'A payment'} by {fmtDay(p.promised_on)}</td>
-                <td style={{ width: 'auto' }}><span className={`tag ${PROMISE[p.status][1]}`}>{PROMISE[p.status][0]}</span></td></tr>
-            ))}
-          </tbody></table>
-        </>
-      )}
-
       <div className="section-title">Actions taken</div>
       {!log.length && <p className="note" style={{ textAlign: 'left' }}>None recorded.</p>}
       <div className="timeline">
@@ -149,7 +135,7 @@ export default function CreditPanel({ ctx, row, credit, onChanged }) {
           ))}
         </>
       )}
-      <p className="note">Paying in full before resumption scores highest and earns {BONUS_PER_TERM} bonus points a term; then before the first test, before the exams, after the exams.</p>
+      <p className="note">The score depends only on when fees are paid in full: before resumption scores highest and earns {BONUS_PER_TERM} bonus points a term; then before the first test, before the exams, after the exams. Promises to pay are notes for the office and do not change it.</p>
       <p className="note">Serious measures need a Poor score, a balance of {SERIOUS_BALANCE_PCT}% or more of the fees, and a pattern of default.</p>
     </>
   );
