@@ -26,7 +26,7 @@ export async function loadResultData(cls, term) {
   if (sc.error || sh.error) throw sc.error || sh.error;
   const scores = {};
   for (const r of sc.data || []) {
-    (scores[r.student_id] ||= {})[r.subject_id] = { ca1: r.ca1, ca2: r.ca2, exam: r.exam, absent: r.absent || [], ca_grade: r.ca_grade, exam_grade: r.exam_grade, note: r.note, not_offered: !!r.not_offered };
+    (scores[r.student_id] ||= {})[r.subject_id] = { ca1: r.ca1, ca2: r.ca2, exam: r.exam, absent: r.absent || [], ca_grade: r.ca_grade, exam_grade: r.exam_grade, note: r.note };
   }
   return { teacherName: (lead.data || '').trim(), subjects: subs.data, students: studs.data, scores, sheets: Object.fromEntries((sh.data || []).map((r) => [r.student_id, r])) };
 }
