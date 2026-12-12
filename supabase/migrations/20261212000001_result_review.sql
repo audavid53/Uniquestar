@@ -68,7 +68,7 @@ create or replace function public.staff_name(p_id uuid)
 returns text language sql stable security definer set search_path = public as $$
   select nullif(trim(full_name), '') from public.profiles where id = p_id
 $$;
-revoke all on function public.staff_name(uuid) from public, anon;
+revoke all on function public.staff_name(uuid) from public, anon, authenticated;
 
 create or replace function public.result_open_issues(p_class uuid, p_term uuid)
 returns int language sql stable security definer set search_path = public as $$
